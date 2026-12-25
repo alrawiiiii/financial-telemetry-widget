@@ -109,7 +109,7 @@ def test_widget_renders_all_4_zones_and_handles_stress(tmp_path: Path) -> None:
     assert widget.spread_state_lbl.text() == "NORMAL"
 
     # Save visual preview screenshot for inspection
-    preview_path = Path("/workspace/designer/telemetry-widget/widget_preview.png")
+    preview_path = tmp_path / "widget_preview.png"
     widget.grab().save(str(preview_path))
     assert preview_path.exists() and preview_path.stat().st_size > 10_000
 
