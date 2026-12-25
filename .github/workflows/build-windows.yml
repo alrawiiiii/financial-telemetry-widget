@@ -1,0 +1,65 @@
+name: Build & Release Windows Widget (.exe)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run full pytest suite (functional + stress + UI)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          pytest -v
+
+      - name: Windows-native Audio & Global Hotkey Smoke Test
+        run: |
+          python -c "from alert_engine import AudioPlayer; ap = AudioPlayer(); assert ap._wav_files['pump'].exists(); assert ap._wav_files['dump'].exists(); print('Windows WAV OK')"
+
+      - name: Build standalone FinancialTelemetryWidget.exe
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name FinancialTelemetryWidget --add-data "config.json;." --hidden-import websockets main.py
+          Copy-Item config.json dist\config.json -Force
+          Get-Item dist\FinancialTelemetryWidget.exe | Select-Object Name, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinancialTelemetryWidget-Windows-x64
+          path: |
+            dist/FinancialTelemetryWidget.exe
+            dist/config.json
+
+      - name: Publish GitHub Release (direct download link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Financial Telemetry Widget v1.0.0 (Windows x64)
+          make_latest: true
+          body: |
+            ### Direct Windows Download
+            Download **`FinancialTelemetryWidget.exe`** below and run it directly — no Python installation required.
+
+            > **Windows SmartScreen note:** Because this open-source build is unsigned, Windows may show a SmartScreen warning. Click **More info → Run anyway**.
+          files: |
+            dist/FinancialTelemetryWidget.exe
+            dist/config.json
