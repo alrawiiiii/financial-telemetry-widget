@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0F17"/>
+      <stop offset="55%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0A0E14"/>
+    </linearGradient>
+    <linearGradient id="pulse" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#D4AF37" stop-opacity="0.1"/>
+      <stop offset="35%" stop-color="#D4AF37" stop-opacity="1"/>
+      <stop offset="70%" stop-color="#3FB950" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#3FB950" stop-opacity="0.1"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F7DF88"/>
+      <stop offset="100%" stop-color="#C89B2B"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="360" rx="18" fill="url(#bg)"/>
+  <rect x="2" y="2" width="1196" height="356" rx="16" fill="none" stroke="#263244" stroke-width="2"/>
+  <!-- Glass Hexagon Emblem -->
+  <polygon points="180,82 252,123 252,205 180,246 108,205 108,123" fill="#151D2B" stroke="#D4AF37" stroke-width="3"/>
+  <polygon points="180,96 240,130 240,198 180,232 120,198 120,130" fill="none" stroke="#394B63" stroke-width="1.5"/>
+  <!-- Lightning Icon -->
+  <polygon points="190,118 152,172 178,172 168,214 210,156 184,156" fill="url(#gold)"/>
+  <!-- Title -->
+  <text x="305" y="164" fill="#F0F6FC" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="56" font-weight="800" letter-spacing="2">FINANCIAL TELEMETRY</text>
+  <text x="307" y="206" fill="#9FB0C6" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="21" font-weight="600" letter-spacing="2.2">REAL-TIME MACRO &amp; CRYPTO DESKTOP WIDGET FOR WINDOWS</text>
+  <!-- Pulse Wave -->
+  <path d="M 40,285 C 180,285 240,285 330,275 C 400,266 430,245 490,265 C 550,285 610,310 680,272 C 745,238 800,260 880,278 C 960,295 1040,280 1160,285" fill="none" stroke="url(#pulse)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 40,285 C 180,285 240,285 330,275 C 400,266 430,245 490,265 C 550,285 610,310 680,272 C 745,238 800,260 880,278 C 960,295 1040,280 1160,285" fill="none" stroke="url(#pulse)" stroke-width="10" stroke-opacity="0.18" stroke-linecap="round"/>
+</svg>

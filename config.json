@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "window": {
+    "x": 80,
+    "y": 60,
+    "width": 1060,
+    "height": 680,
+    "opacity": 0.94,
+    "always_on_top": true,
+    "compact_strip": false,
+    "ghost_mode": false,
+    "snap_corner": "top-right",
+    "profile": "Full 4-Zone"
+  },
+  "ui": {
+    "tick_batch_ms": 150,
+    "show_gold": true,
+    "show_funding_rate": true,
+    "show_macro_banner": true
+  },
+  "crypto": {
+    "selected_coins": ["BTC", "ETH", "SOL", "XRP", "BNB"],
+    "available_coins": [
+      "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE",
+      "ADA", "AVAX", "LINK", "SUI", "TON", "ARB", "OP", "LTC"
+    ],
+    "ws_reconnect_base_sec": 1.5,
+    "ws_reconnect_max_sec": 30.0,
+    "rest_poll_sec": 5.0
+  },
+  "alerts": {
+    "muted": false,
+    "default_threshold_pct": 1.5,
+    "rolling_window_sec": 60,
+    "cooldown_sec": 30,
+    "volume_filter_enabled": false,
+    "volume_spike_multiplier": 1.5,
+    "quiet_hours_enabled": false,
+    "quiet_start": "01:00",
+    "quiet_end": "07:00",
+    "per_coin_thresholds": {
+      "BTC": 1.0,
+      "ETH": 1.2
+    }
+  },
+  "polling": {
+    "fx_interval_sec": 30,
+    "fed_interval_sec": 300,
+    "bonds_interval_sec": 120,
+    "funding_interval_sec": 60,
+    "http_timeout_sec": 8
+  }
+}
