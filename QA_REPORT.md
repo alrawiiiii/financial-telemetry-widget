@@ -41,3 +41,21 @@
    - *Fix:* Switched filter to compute per-tick volume deltas (`raw_vol - prev_raw`), verified with regression test simulating `$1.43B` cumulative volume stream.
 7. **Direct `pytest` Invocation Missing Module Path (caught by Tester):**
    - *Fix:* Added `pytest.ini` (`pythonpath = .`). All **13/13** tests pass via `venv/bin/pytest -v`.
+
+
+## v2.0.0 verification
+
+Implemented in 4 incremental steps (unified config → watchlist order + layout/typography → edge docking → audio volume + target alerts), running `venv/bin/pytest -v -k "not test_live_end_to_end"` after each step.
+
+New coverage:
+1. v2 config defaults, clamping of dock/typography/volume/price targets, v1.0 backward compatibility, `export_config` / `import_config` round-trip and invalid-file rejection.
+2. WAV amplitude scaling at 0 % / 50 % / 100 %, silence at 0 % or muted, per-coin target-price alerts with cooldown.
+3. ▲ / ▼ and drag reordering persisted to `watchlistOrder`, preserved regardless of tick arrival order.
+4. Edge-dock left/right placement (edge + floating), collapse to thin handle, expand, Alt+T toggle, heartbeat colors, collapsed-handle alert flash, Pin Open pausing auto-hide, typography / dimensions / row padding, volume and target controls.
+
+5. Per-panel width/height (`panel_sizes`) for the 4 zone boxes apply and persist; Reset Auto restores automatic sizing.
+6. Visual polish: dark-glass scrollbars, transparent scroll viewport, Zone 1 row height, concise Fed labels, bond cards min 76 px with Zone 2 >= 195 px and Zone 3 >= 270 px in Edge mode, Floating minimum width 880 px and default 980 px when switching from Edge.
+
+Result: **23 passed, 1 deselected** (`test_live_end_to_end`) with `QT_QPA_PLATFORM=offscreen` (24 collected).
+
+Preview renders: `docs/widget_preview.png` (Edge-Dock sidebar) and `docs/widget_preview_floating.png` (Floating 2x2 after switching from the default Edge config).

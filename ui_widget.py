@@ -11,10 +11,13 @@ from typing import Any, Callable, Dict, List, Optional
 
 from PySide6.QtCore import (
     QAbstractNativeEventFilter,
+    QEvent,
     QPoint,
+    QPropertyAnimation,
     QRect,
     QSize,
     Qt,
+    QEasingCurve,
     QTimer,
     Signal,
     Slot,
@@ -33,8 +36,10 @@ from PySide6.QtGui import (
     QShortcut,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
+    QFileDialog,
     QComboBox,
     QDialog,
     QDoubleSpinBox,
@@ -50,14 +55,25 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizeGrip,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QSystemTrayIcon,
+    QTabWidget,
     QVBoxLayout,
+    QBoxLayout,
     QWidget,
 )
 
-from alert_engine import AlertEvent, RapidMoveAlertEngine, save_config_safe
+from alert_engine import (
+    AlertEvent,
+    FONT_FAMILIES,
+    RapidMoveAlertEngine,
+    export_config,
+    import_config,
+    normalize_config,
+    save_config_safe,
+)
 from data_feeds import (
     BondsSnapshot,
     CryptoTick,
@@ -70,6 +86,21 @@ from data_feeds import (
 )
 
 logger = logging.getLogger("telemetry.ui")
+
+DIALOG_QSS = """
+QDialog, QTabWidget, QTabWidget::pane, QTabBar, QScrollArea, QScrollArea > QWidget > QWidget {
+    background-color: #10151D;
+    color: #E6EDF3;
+}
+QTabWidget::pane { border: 1px solid #30363D; border-radius: 6px; }
+QTabBar::tab {
+    background: #161B22; color: #C9D1D9; padding: 5px 9px;
+    border: 1px solid #30363D; border-bottom: none; border-top-left-radius: 6px; border-top-right-radius: 6px;
+}
+QTabBar::tab:selected { background: #1F6FEB; color: #FFFFFF; }
+QLabel { background: transparent; color: #E6EDF3; }
+QListWidget { background: #0D1117; color: #E6EDF3; border: 1px solid #30363D; }
+"""
 
 DARK_QSS = """
 QWidget {
@@ -129,6 +160,49 @@ QProgressBar {
 QScrollArea {
     border: none;
     background: transparent;
+}
+QScrollBar:vertical {
+    background: #0D131D;
+    width: 6px;
+    margin: 2px 0;
+    border-radius: 3px;
+}
+QScrollBar::handle:vertical {
+    background: #2D3B4E;
+    min-height: 24px;
+    border-radius: 3px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #475569;
+}
+QScrollBar:horizontal {
+    background: #0D131D;
+    height: 6px;
+    margin: 0 2px;
+    border-radius: 3px;
+}
+QScrollBar::handle:horizontal {
+    background: #2D3B4E;
+    min-width: 24px;
+    border-radius: 3px;
+}
+QScrollBar::handle:horizontal:hover {
+    background: #475569;
+}
+QScrollBar::add-line, QScrollBar::sub-line {
+    height: 0px;
+    width: 0px;
+    background: none;
+    border: none;
+}
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: none;
+}
+QScrollBar::corner {
+    background: #0D131D;
+}
+QAbstractScrollArea::corner {
+    background: #0D131D;
 }
 """
 
@@ -237,7 +311,7 @@ class CoinSelectorDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Select Cryptocurrencies")
         self.resize(300, 380)
-        self.setStyleSheet(DARK_QSS + "QDialog { background-color: #10151D; }")
+        self.setStyleSheet(DARK_QSS + DIALOG_QSS)
 
         layout = QVBoxLayout(self)
         self.search_box = QLineEdit()
@@ -312,7 +386,7 @@ class AlertSettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Alert Engine Settings")
         self.resize(340, 300)
-        self.setStyleSheet(DARK_QSS + "QDialog { background-color: #10151D; }")
+        self.setStyleSheet(DARK_QSS + DIALOG_QSS)
         self._cfg = dict(alerts_cfg)
 
         layout = QVBoxLayout(self)
@@ -406,10 +480,20 @@ class _WinGlobalHotkeyFilter(QAbstractNativeEventFilter):
     ID_MUTE = 9001
     ID_GHOST = 9002
 
-    def __init__(self, on_mute: Callable[[], None], on_ghost: Callable[[], None]) -> None:
+    MOD_ALT = 0x0001
+    VK_T = 0x54
+    ID_DOCK = 9003
+
+    def __init__(
+        self,
+        on_mute: Callable[[], None],
+        on_ghost: Callable[[], None],
+        on_dock_toggle: Optional[Callable[[], None]] = None,
+    ) -> None:
         super().__init__()
         self._on_mute = on_mute
         self._on_ghost = on_ghost
+        self._on_dock_toggle = on_dock_toggle
         self._registered: List[int] = []
 
     def register(self) -> bool:
@@ -423,6 +507,8 @@ class _WinGlobalHotkeyFilter(QAbstractNativeEventFilter):
                 self._registered.append(self.ID_MUTE)
             if user32.RegisterHotKey(None, self.ID_GHOST, mods, self.VK_G):
                 self._registered.append(self.ID_GHOST)
+            if self._on_dock_toggle and user32.RegisterHotKey(None, self.ID_DOCK, self.MOD_ALT, self.VK_T):
+                self._registered.append(self.ID_DOCK)
             return bool(self._registered)
         except Exception as exc:
             logger.warning("Global hotkey registration failed: %s", exc)
@@ -453,9 +539,611 @@ class _WinGlobalHotkeyFilter(QAbstractNativeEventFilter):
                     if msg.wParam == self.ID_GHOST:
                         self._on_ghost()
                         return True, 0
+                    if msg.wParam == self.ID_DOCK and self._on_dock_toggle:
+                        self._on_dock_toggle()
+                        return True, 0
             except Exception:
                 pass
         return False, 0
+
+
+FLOAT_MIN_WIDTH = 880
+FLOAT_DEFAULT_WIDTH = 980
+
+MONO_STACK = '"Consolas", "Cascadia Code", "JetBrains Mono", "DejaVu Sans Mono", monospace'
+
+
+def ordered_watchlist(config: Dict[str, Any]) -> List[str]:
+    """Coins in the user's manual watchlistOrder (falls back to selected_coins)."""
+    crypto = config.get("crypto", {})
+    order = crypto.get("watchlistOrder") or crypto.get("selected_coins") or ["BTC"]
+    return [str(c).upper() for c in order]
+
+
+class _CoinOrderRow(QWidget):
+    """One watchlist entry inside the Settings order list with ▲ / ▼ buttons."""
+
+    def __init__(self, coin: str, on_move: Callable[[str, int], None]) -> None:
+        super().__init__()
+        self.coin = coin
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(6, 1, 4, 1)
+        lay.setSpacing(4)
+        lbl = QLabel(f"⠿  {coin}")
+        lbl.setStyleSheet("font-weight: 700; background: transparent;")
+        lay.addWidget(lbl)
+        lay.addStretch()
+        self.up_btn = QPushButton("▲")
+        self.down_btn = QPushButton("▼")
+        for b, delta, tip in ((self.up_btn, -1, "Move up"), (self.down_btn, 1, "Move down")):
+            b.setFixedSize(26, 22)
+            b.setToolTip(tip)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda _c=False, d=delta: on_move(coin, d))
+            lay.addWidget(b)
+
+
+
+class _OrderListWidget(QListWidget):
+    """QListWidget with reliable internal drag-and-drop reordering (works with item widgets)."""
+
+    order_changed = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._drag_row = -1
+
+    def startDrag(self, supported_actions: Any) -> None:
+        self._drag_row = self.currentRow()
+        super().startDrag(supported_actions)
+
+    def dropEvent(self, event: Any) -> None:
+        src = self._drag_row if event.source() is self else -1
+        if src < 0:
+            event.ignore()
+            return
+        pos = event.position().toPoint()
+        target_item = self.itemAt(pos)
+        if target_item is None:
+            dst = self.count()
+        else:
+            dst = self.row(target_item)
+            rect = self.visualItemRect(target_item)
+            if pos.y() > rect.center().y():
+                dst += 1
+        event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
+        if dst > src:
+            dst -= 1
+        if dst == src or dst < 0:
+            return
+        item = self.item(src)
+        coin = item.data(Qt.ItemDataRole.UserRole)
+        self._pending_move = (src, dst, coin)
+        QTimer.singleShot(0, self.order_changed.emit)
+
+
+class SettingsDialog(QDialog):
+    """Tabbed v2.0 settings: watchlist order, layout & fonts, alerts & sound, backup."""
+
+    def __init__(self, widget: "TelemetryWidget") -> None:
+        super().__init__(widget)
+        self.widget = widget
+        widget._settings_dialog = self
+        self.setWindowTitle("Financial Telemetry Settings")
+        self.resize(420, 520)
+        self.setStyleSheet(DARK_QSS + DIALOG_QSS)
+        lay = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        lay.addWidget(self.tabs, 1)
+        self._build_watchlist_tab()
+        self._build_layout_tab()
+        self._build_alerts_tab()
+        self._build_backup_tab()
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(close_btn)
+        lay.addLayout(row)
+
+    # ---- Watchlist order ----
+    def _build_watchlist_tab(self) -> None:
+        tab = QWidget()
+        v = QVBoxLayout(tab)
+        hint = QLabel("Drag & drop rows or use ▲ / ▼ to reorder. Saved instantly.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #8B949E; font-size: 11px;")
+        v.addWidget(hint)
+        self.order_list = _OrderListWidget()
+        self.order_list.setStyleSheet("QListWidget { background: #0D1117; border: 1px solid #30363D; }")
+        self.order_list.order_changed.connect(self._on_rows_moved)
+        v.addWidget(self.order_list, 1)
+        coins_btn = QPushButton("Add / Remove Coins ▾")
+        coins_btn.clicked.connect(self._edit_coins)
+        v.addWidget(coins_btn)
+        self.tabs.addTab(tab, "Watchlist")
+        self.refresh_order_list()
+
+    def refresh_order_list(self) -> None:
+        self.order_list.blockSignals(True)
+        self.order_list.clear()
+        for coin in ordered_watchlist(self.widget.config):
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, coin)
+            item.setSizeHint(QSize(0, 28))
+            item.setFlags(
+                (item.flags() | Qt.ItemFlag.ItemIsDragEnabled) & ~Qt.ItemFlag.ItemIsDropEnabled
+            )
+            self.order_list.addItem(item)
+            self.order_list.setItemWidget(item, _CoinOrderRow(coin, self._move_coin))
+        self.order_list.blockSignals(False)
+
+    def current_list_order(self) -> List[str]:
+        return [
+            str(self.order_list.item(i).data(Qt.ItemDataRole.UserRole))
+            for i in range(self.order_list.count())
+        ]
+
+    def _on_rows_moved(self) -> None:
+        mv = getattr(self.order_list, "_pending_move", None)
+        if not mv:
+            return
+        self.order_list._pending_move = None
+        _src, dst, coin = mv
+        order = ordered_watchlist(self.widget.config)
+        if coin not in order:
+            return
+        order.remove(coin)
+        order.insert(max(0, min(len(order), dst)), coin)
+        self.widget.set_watchlist_order(order)
+        QTimer.singleShot(0, self.refresh_order_list)
+
+    def simulate_drag(self, src: int, dst: int) -> None:
+        """Programmatic equivalent of dragging row src to position dst (used by tests)."""
+        item = self.order_list.item(src)
+        self.order_list._pending_move = (src, dst, item.data(Qt.ItemDataRole.UserRole))
+        self._on_rows_moved()
+
+    def _move_coin(self, coin: str, delta: int) -> None:
+        self.widget.move_coin(coin, delta)
+        self.refresh_order_list()
+
+    def _edit_coins(self) -> None:
+        self.widget._open_coin_selector()
+        self.refresh_order_list()
+
+    # ---- Layout, dimensions, typography ----
+    def _slider_row(self, grid: QGridLayout, row: int, label: str, lo: int, hi: int, val: int, suffix: str) -> tuple[QSlider, QLabel]:
+        grid.addWidget(QLabel(label), row, 0)
+        s = QSlider(Qt.Orientation.Horizontal)
+        s.setRange(lo, hi)
+        s.setValue(max(lo, min(hi, val)))
+        v = QLabel(f"{s.value()}{suffix}")
+        v.setFixedWidth(58)
+        v.setStyleSheet(f"font-family: {MONO_STACK};")
+        s.valueChanged.connect(lambda x, lab=v, suf=suffix: lab.setText(f"{x}{suf}"))
+        grid.addWidget(s, row, 1)
+        grid.addWidget(v, row, 2)
+        return s, v
+
+    def _build_layout_tab(self) -> None:
+        cfg = self.widget.config
+        tab = QWidget()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(tab)
+        g = QGridLayout(tab)
+        win = cfg["window"]
+        typo = cfg["typography"]
+        max_h = self.widget._max_dock_height()
+        head = QLabel("PLACEMENT & SIZE")
+        head.setStyleSheet("font-weight: 800; color: #D4AF37; letter-spacing: 0.5px;")
+        g.addWidget(head, 0, 0, 1, 3)
+        prow = QHBoxLayout()
+        self.place_left_btn = QPushButton("◀ Left Side")
+        self.place_right_btn = QPushButton("Right Side ▶")
+        for b, sd in ((self.place_left_btn, "left"), (self.place_right_btn, "right")):
+            b.setCheckable(True)
+            b.setMinimumHeight(30)
+            b.setStyleSheet("font-weight: 800; padding: 5px 10px;")
+            b.clicked.connect(lambda _c=False, x=sd: (self.widget.set_dock_side(x), self.refresh_size_ranges()))
+            prow.addWidget(b)
+        self.place_mode_btn = QPushButton("Edge / Float")
+        self.place_mode_btn.setMinimumHeight(30)
+        self.place_mode_btn.clicked.connect(lambda: (self.widget._toggle_dock_mode(), self.refresh_size_ranges()))
+        prow.addWidget(self.place_mode_btn)
+        g.addLayout(prow, 1, 0, 1, 3)
+        self.size_hint_lbl = QLabel("")
+        self.size_hint_lbl.setWordWrap(True)
+        self.size_hint_lbl.setStyleSheet("color: #8B949E; font-size: 10px;")
+        g.addWidget(self.size_hint_lbl, 2, 0, 1, 3)
+        self.width_slider, self.width_val_lbl = self._slider_row(g, 3, "Width", 240, 420, int(win["width"]), "px")
+        self.height_slider, self.height_val_lbl = self._slider_row(g, 4, "Height", 300, max_h, int(win["height"]), "px")
+        self.width_slider.valueChanged.connect(lambda v: self.widget.set_dimensions(width=v))
+        self.height_slider.valueChanged.connect(lambda v: self.widget.set_dimensions(height=v))
+
+        g.addWidget(QLabel("Font Family"), 5, 0)
+        self.font_combo = QComboBox()
+        self.font_combo.addItems(FONT_FAMILIES)
+        if self.font_combo.findText(typo["fontFamily"]) < 0:
+            self.font_combo.addItem(typo["fontFamily"])
+        self.font_combo.setCurrentText(typo["fontFamily"])
+        self.font_combo.currentTextChanged.connect(lambda f: self.widget.apply_typography(fontFamily=f))
+        g.addWidget(self.font_combo, 5, 1, 1, 2)
+
+        self.font_size_slider, _ = self._slider_row(g, 6, "Font Size", 9, 16, int(typo["fontSize"]), "pt")
+        self.font_size_slider.valueChanged.connect(lambda v: self.widget.apply_typography(fontSize=v))
+
+        g.addWidget(QLabel("Font Weight"), 7, 0)
+        self.weight_combo = QComboBox()
+        self.weight_combo.addItems(["400", "500", "600", "700"])
+        self.weight_combo.setCurrentText(str(typo["fontWeight"]))
+        self.weight_combo.currentTextChanged.connect(
+            lambda w: self.widget.apply_typography(fontWeight=int(w)) if w else None
+        )
+        g.addWidget(self.weight_combo, 7, 1, 1, 2)
+
+        self.padding_slider, _ = self._slider_row(g, 8, "Row Padding", 2, 14, int(typo["rowPadding"]), "px")
+        self.padding_slider.valueChanged.connect(lambda v: self.widget.apply_typography(rowPadding=v))
+
+        self.bg_opacity_slider, _ = self._slider_row(
+            g, 9, "Background Opacity", 40, 100, int(round(float(win["opacity"]) * 100)), "%"
+        )
+        self.bg_opacity_slider.valueChanged.connect(self._on_bg_opacity)
+        phead = QLabel("PANEL SIZES (4 BOXES)")
+        phead.setStyleSheet("font-weight: 800; color: #D4AF37; letter-spacing: 0.5px;")
+        g.addWidget(phead, 10, 0, 1, 3)
+        pgrid = QGridLayout()
+        pgrid.setHorizontalSpacing(6)
+        for col, txt in ((1, "Width"), (2, "Height")):
+            h = QLabel(txt)
+            h.setStyleSheet("color: #8B949E; font-size: 10px;")
+            pgrid.addWidget(h, 0, col)
+        self.panel_spins: Dict[str, tuple[QSpinBox, QSpinBox]] = {}
+        panels = self.widget.config.get("panel_sizes", {})
+        for r_i, (zone, title) in enumerate(
+            (("currencies", "1. Currencies"), ("fed", "2. Fed Rate"), ("bonds", "3. US Bonds"), ("crypto", "4. Crypto")), start=1
+        ):
+            pgrid.addWidget(QLabel(title), r_i, 0)
+            entry = panels.get(zone, {}) if isinstance(panels.get(zone), dict) else {}
+            ws = QSpinBox()
+            ws.setRange(0, 700)
+            ws.setSingleStep(10)
+            ws.setSpecialValueText("Auto")
+            ws.setSuffix(" px")
+            ws.setValue(int(entry.get("width", 0) or 0))
+            hs = QSpinBox()
+            hs.setRange(0, 600)
+            hs.setSingleStep(10)
+            hs.setSpecialValueText("Auto")
+            hs.setSuffix(" px")
+            hs.setValue(int(entry.get("height", 0) or 0))
+            ws.setToolTip("0 = Auto (fill). Otherwise 180–700 px.")
+            hs.setToolTip("0 = Auto. Otherwise 120–600 px.")
+            ws.valueChanged.connect(lambda v, z=zone: self._on_panel_spin(z, width=v))
+            hs.valueChanged.connect(lambda v, z=zone: self._on_panel_spin(z, height=v))
+            ws.editingFinished.connect(lambda z=zone, sp=ws: self._snap_panel_spin(z, sp, "width"))
+            hs.editingFinished.connect(lambda z=zone, sp=hs: self._snap_panel_spin(z, sp, "height"))
+            pgrid.addWidget(ws, r_i, 1)
+            pgrid.addWidget(hs, r_i, 2)
+            self.panel_spins[zone] = (ws, hs)
+        g.addLayout(pgrid, 11, 0, 1, 3)
+        self.reset_panels_btn = QPushButton("Reset Auto")
+        self.reset_panels_btn.setToolTip("Reset all 4 panel boxes to automatic size")
+        self.reset_panels_btn.clicked.connect(self.widget.reset_panel_sizes)
+        g.addWidget(self.reset_panels_btn, 12, 0, 1, 3)
+        phint = QLabel("0 = Auto. Width 180–700 px · Height 120–600 px. In the Edge sidebar a custom width is capped to the drawer width.")
+        phint.setWordWrap(True)
+        phint.setStyleSheet("color: #8B949E; font-size: 10px;")
+        g.addWidget(phint, 13, 0, 1, 3)
+        g.setRowStretch(14, 1)
+        self.tabs.addTab(scroll, "Layout && Fonts")
+        self.refresh_size_ranges()
+
+    def _on_panel_spin(self, zone: str, width: Optional[int] = None, height: Optional[int] = None) -> None:
+        # Values between 1 and the minimum snap up to the minimum allowed size
+        if width is not None and 0 < width < 180:
+            width = 180
+        if height is not None and 0 < height < 120:
+            height = 120
+        self.widget.set_panel_size(zone, width=width, height=height)
+        self.sync_panel_controls()
+
+    def _snap_panel_spin(self, zone: str, spin: QSpinBox, key: str) -> None:
+        self.sync_panel_controls()
+
+    def sync_panel_controls(self) -> None:
+        panels = self.widget.config.get("panel_sizes", {})
+        for zone, (ws, hs) in getattr(self, "panel_spins", {}).items():
+            entry = panels.get(zone, {}) if isinstance(panels.get(zone), dict) else {}
+            for sp, key in ((ws, "width"), (hs, "height")):
+                sp.blockSignals(True)
+                sp.setValue(int(entry.get(key, 0) or 0))
+                sp.blockSignals(False)
+
+    def refresh_size_ranges(self) -> None:
+        edge = self.widget._is_edge_mode()
+        side = self.widget._dock_side()
+        self.width_slider.blockSignals(True)
+        self.width_slider.setRange(240, 420 if edge else 1100)
+        if not edge:
+            self.width_slider.setMinimum(FLOAT_MIN_WIDTH)
+        self.width_slider.setValue(max(self.width_slider.minimum(), min(self.width_slider.maximum(), int(self.widget.config["window"]["width"]))))
+        self.width_slider.blockSignals(False)
+        self.width_val_lbl.setText(f"{self.width_slider.value()}px")
+        self.place_left_btn.setChecked(side == "left")
+        self.place_right_btn.setChecked(side == "right")
+        self.place_mode_btn.setText("Mode: Edge-Dock → Float" if edge else "Mode: Floating → Edge")
+        self.size_hint_lbl.setText(
+            ("Edge-Dock: drag the inner edge to resize width, top/bottom edge or corners to resize height. "
+             if edge else "Floating: drag any edge or corner (or the bottom-right grip) to resize; drag the body to move. ")
+            + f"Width {self.width_slider.minimum()}–{self.width_slider.maximum()}px."
+        )
+
+    def _on_bg_opacity(self, v: int) -> None:
+        self.widget.opacity_slider.setValue(v)
+
+    # ---- Alerts (extended in audio step) ----
+    def _build_alerts_tab(self) -> None:
+        tab = QWidget()
+        v = QVBoxLayout(tab)
+        alerts = self.widget.config["alerts"]
+        head = QLabel("ALERT SOUND")
+        head.setStyleSheet("font-weight: 800; color: #D4AF37;")
+        v.addWidget(head)
+        vrow = QHBoxLayout()
+        vrow.addWidget(QLabel("Volume"))
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(int(alerts.get("volume", 80)))
+        self.volume_val_lbl = QLabel(f"{self.volume_slider.value()}%")
+        self.volume_val_lbl.setFixedWidth(46)
+        self.volume_val_lbl.setStyleSheet(f"font-family: {MONO_STACK};")
+        self.volume_slider.valueChanged.connect(self._on_volume)
+        vrow.addWidget(self.volume_slider, 1)
+        vrow.addWidget(self.volume_val_lbl)
+        v.addLayout(vrow)
+        self.mute_check = QCheckBox("Mute alert sounds")
+        self.mute_check.setChecked(bool(alerts.get("muted", False)))
+        self.mute_check.toggled.connect(self._on_mute_check)
+        v.addWidget(self.mute_check)
+        trow = QHBoxLayout()
+        self.test_pump_btn = QPushButton("Test Sound ▲ Pump")
+        self.test_dump_btn = QPushButton("Test Sound ▼ Dump")
+        self.test_pump_btn.clicked.connect(lambda: self.widget._test_alert_sound("pump"))
+        self.test_dump_btn.clicked.connect(lambda: self.widget._test_alert_sound("dump"))
+        trow.addWidget(self.test_pump_btn)
+        trow.addWidget(self.test_dump_btn)
+        v.addLayout(trow)
+
+        thead = QLabel("PER-COIN TARGET PRICE ALERTS")
+        thead.setStyleSheet("font-weight: 800; color: #D4AF37;")
+        v.addWidget(thead)
+        tgrid = QGridLayout()
+        tgrid.addWidget(QLabel("Coin"), 0, 0)
+        tgrid.addWidget(QLabel("Above (pump)"), 0, 1)
+        tgrid.addWidget(QLabel("Below (dump)"), 0, 2)
+        self.target_coin_combo = QComboBox()
+        self.target_coin_combo.setEditable(True)
+        coins = list(dict.fromkeys(ordered_watchlist(self.widget.config) + list(self.widget.config["crypto"].get("available_coins", []))))
+        self.target_coin_combo.addItems(coins)
+        self.target_above = QDoubleSpinBox()
+        self.target_below = QDoubleSpinBox()
+        for sp in (self.target_above, self.target_below):
+            sp.setRange(0.0, 1_000_000_000.0)
+            sp.setDecimals(4)
+            sp.setSpecialValueText("off")
+        self.target_coin_combo.currentTextChanged.connect(lambda _t: self._load_target())
+        tgrid.addWidget(self.target_coin_combo, 1, 0)
+        tgrid.addWidget(self.target_above, 1, 1)
+        tgrid.addWidget(self.target_below, 1, 2)
+        v.addLayout(tgrid)
+        srow = QHBoxLayout()
+        self.save_target_btn = QPushButton("Save Target")
+        self.clear_target_btn = QPushButton("Clear Target")
+        self.save_target_btn.clicked.connect(self._save_target)
+        self.clear_target_btn.clicked.connect(self._clear_target)
+        srow.addWidget(self.save_target_btn)
+        srow.addWidget(self.clear_target_btn)
+        v.addLayout(srow)
+        self.targets_lbl = QLabel("")
+        self.targets_lbl.setWordWrap(True)
+        self.targets_lbl.setStyleSheet("color: #8B949E; font-size: 11px;")
+        v.addWidget(self.targets_lbl)
+        self._load_target()
+        self._refresh_targets_label()
+
+        btn = QPushButton("Rapid-Move Sensitivity, Cooldown & Quiet Hours ⚙")
+        btn.clicked.connect(self.widget._open_alert_settings)
+        v.addWidget(btn)
+        v.addStretch()
+        self.alerts_tab_layout = v
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(tab)
+        self.tabs.addTab(scroll, "Alerts && Sound")
+
+    def _on_volume(self, value: int) -> None:
+        self.volume_val_lbl.setText(f"{value}%")
+        self.widget.set_alert_volume(value)
+
+    def _on_mute_check(self, checked: bool) -> None:
+        if self.widget.mute_btn.isChecked() != checked:
+            self.widget.mute_btn.setChecked(checked)
+
+    def sync_sound_controls(self) -> None:
+        alerts = self.widget.config["alerts"]
+        self.volume_slider.blockSignals(True)
+        self.volume_slider.setValue(int(alerts.get("volume", 80)))
+        self.volume_slider.blockSignals(False)
+        self.volume_val_lbl.setText(f"{self.volume_slider.value()}%")
+        self.mute_check.blockSignals(True)
+        self.mute_check.setChecked(bool(alerts.get("muted", False)))
+        self.mute_check.blockSignals(False)
+
+    def _current_target_coin(self) -> str:
+        return self.target_coin_combo.currentText().strip().upper()
+
+    def _load_target(self) -> None:
+        t = self.widget.config["alerts"].get("price_targets", {}).get(self._current_target_coin(), {})
+        self.target_above.setValue(float(t.get("above", 0.0) or 0.0))
+        self.target_below.setValue(float(t.get("below", 0.0) or 0.0))
+
+    def _save_target(self) -> None:
+        coin = self._current_target_coin()
+        if not coin:
+            return
+        self.widget.set_price_target(coin, self.target_above.value() or None, self.target_below.value() or None)
+        self._refresh_targets_label()
+
+    def _clear_target(self) -> None:
+        coin = self._current_target_coin()
+        if coin:
+            self.widget.set_price_target(coin, None, None)
+        self._load_target()
+        self._refresh_targets_label()
+
+    def _refresh_targets_label(self) -> None:
+        targets = self.widget.config["alerts"].get("price_targets", {})
+        if not targets:
+            self.targets_lbl.setText("No target prices set.")
+            return
+        parts = []
+        for coin, t in targets.items():
+            bits = []
+            if t.get("above"):
+                bits.append(f"▲>{t['above']:g}")
+            if t.get("below"):
+                bits.append(f"▼<{t['below']:g}")
+            parts.append(f"{coin} " + " ".join(bits))
+        self.targets_lbl.setText("Active: " + "  •  ".join(parts))
+
+    # ---- Backup ----
+    def _build_backup_tab(self) -> None:
+        tab = QWidget()
+        v = QVBoxLayout(tab)
+        info = QLabel("Export / import all preferences (order, sound, dimensions, fonts, docking).")
+        info.setWordWrap(True)
+        v.addWidget(info)
+        self.export_btn = QPushButton("Export Settings…")
+        self.import_btn = QPushButton("Import Settings…")
+        self.export_btn.clicked.connect(self._export)
+        self.import_btn.clicked.connect(self._import)
+        v.addWidget(self.export_btn)
+        v.addWidget(self.import_btn)
+        self.backup_status = QLabel("")
+        self.backup_status.setWordWrap(True)
+        v.addWidget(self.backup_status)
+        v.addStretch()
+        self.tabs.addTab(tab, "Backup")
+
+    def _export(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Export Settings", "telemetry_settings.json", "JSON (*.json)")
+        if path:
+            self.export_to(path)
+
+    def export_to(self, path: str) -> None:
+        try:
+            export_config(self.widget.config, Path(path))
+            self.backup_status.setText(f"Exported to {path}")
+        except Exception as exc:
+            self.backup_status.setText(f"Export failed: {exc}")
+
+    def _import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import Settings", "", "JSON (*.json)")
+        if path:
+            self.import_from(path)
+
+    def import_from(self, path: str) -> None:
+        try:
+            cfg = import_config(Path(path), self.widget.config_path)
+        except Exception as exc:
+            self.backup_status.setText(f"Import failed: {exc}")
+            return
+        self.widget.apply_full_config(cfg)
+        self.refresh_order_list()
+        self.backup_status.setText(f"Imported from {path}")
+
+
+
+HEARTBEAT_COLORS = {
+    "live": "#3FB950",
+    "delayed": "#D29922",
+    "offline": "#F85149",
+}
+
+
+class EdgeHandle(QWidget):
+    """Thin semi-transparent dark-glass pill shown when the edge drawer is collapsed."""
+
+    hover_entered = Signal()
+    clicked = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.heartbeat = "delayed"
+        self.flash: Optional[str] = None  # "pump" | "dump" while an alert flash is active
+        self.side = "right"
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Hover or click to open  •  Alt+T")
+
+    def enterEvent(self, event: Any) -> None:
+        self.hover_entered.emit()
+        super().enterEvent(event)
+
+    def mousePressEvent(self, event: Any) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+            event.accept()
+
+    def current_color(self) -> str:
+        if self.flash == "pump":
+            return "#3FB950"
+        if self.flash == "dump":
+            return "#F85149"
+        return HEARTBEAT_COLORS.get(self.heartbeat, "#D29922")
+
+    def paintEvent(self, _event: Any) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        color = QColor(self.current_color())
+        flashing = self.flash is not None
+        # glow
+        glow = QColor(color)
+        glow.setAlpha(150 if flashing else 60)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(glow)
+        p.drawRoundedRect(0, 0, int(w), int(h), w / 2.0, w / 2.0)
+        body = QColor(color) if flashing else QColor(13, 17, 23, 215)
+        p.setBrush(body)
+        pen = QPen(color, 1.2)
+        p.setPen(pen)
+        p.drawRoundedRect(1, 1, int(w - 2), int(h - 2), (w - 2) / 2.0, (w - 2) / 2.0)
+        # heartbeat dot
+        r = max(2.0, min(3.5, w / 2.0 - 1.0))
+        p.setPen(Qt.PenStyle.NoPen)
+        dot = QColor("#0D1117") if flashing else QColor(color)
+        p.setBrush(dot)
+        cx, cy = w / 2.0, h / 2.0
+        p.drawEllipse(int(cx - r), int(cy - r), int(2 * r), int(2 * r))
+        # subtle grip ticks above/below the dot
+        if not flashing and h > 60:
+            tick = QColor(color)
+            tick.setAlpha(120)
+            p.setPen(QPen(tick, 1.0))
+            for dy in (-18, -12, 12, 18):
+                p.drawLine(int(cx - 1), int(cy + dy), int(cx + 1), int(cy + dy))
+        p.end()
+
 
 class TelemetryWidget(QWidget):
     """Main 4-zone frameless Windows desktop telemetry widget."""
@@ -498,6 +1186,10 @@ class TelemetryWidget(QWidget):
         self.setWindowIcon(make_app_icon())
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet(DARK_QSS)
+        pal = self.palette()
+        pal.setColor(pal.ColorRole.Window, QColor("#0D1117"))
+        pal.setColor(pal.ColorRole.Base, QColor("#0D1117"))
+        self.setPalette(pal)
 
         self._apply_window_flags(initial=True)
         self._build_ui()
@@ -524,6 +1216,10 @@ class TelemetryWidget(QWidget):
         self._clock_timer.timeout.connect(self._update_countdowns)
         self._clock_timer.start(1000)
         self._update_countdowns()
+        self._apply_typography()
+        self._setup_edge_dock()
+        self._adapt_macro_banner()
+        self._apply_panel_sizes()
 
     def _apply_window_flags(self, initial: bool = False) -> None:
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window
@@ -550,8 +1246,10 @@ class TelemetryWidget(QWidget):
         # ---- Top Control Bar ----
         top_bar = QHBoxLayout()
         top_bar.setSpacing(6)
+        self.top_bar = top_bar
 
         title = QLabel("⚡ FINANCIAL TELEMETRY")
+        self.title_lbl = title
         title.setStyleSheet("font-size: 13px; font-weight: 800; color: #D4AF37; letter-spacing: 0.6px;")
         top_bar.addWidget(title)
 
@@ -630,6 +1328,62 @@ class TelemetryWidget(QWidget):
         snap_btn.setMenu(snap_menu)
         top_bar.addWidget(snap_btn)
 
+        # Edge-dock controls
+        self.heartbeat_dot = QLabel("●")
+        self.heartbeat_dot.setFixedWidth(14)
+        self.heartbeat_dot.setToolTip("Telemetry heartbeat")
+        top_bar.addWidget(self.heartbeat_dot)
+
+        # Prominent Left / Right placement toggle (works in Edge-Dock and Floating modes)
+        self.side_group = QWidget()
+        sg = QHBoxLayout(self.side_group)
+        sg.setContentsMargins(0, 0, 0, 0)
+        sg.setSpacing(2)
+        self.side_left_btn = QPushButton("◀ Left")
+        self.side_right_btn = QPushButton("Right ▶")
+        for b, sd in ((self.side_left_btn, "left"), (self.side_right_btn, "right")):
+            b.setCheckable(True)
+            b.setStyleSheet("padding: 3px 7px; font-weight: 700;")
+            b.setToolTip(f"Place the widget on the {sd} side of the screen")
+            b.clicked.connect(lambda _c=False, x=sd: self.set_dock_side(x))
+            sg.addWidget(b)
+        self.side_btn = self.side_left_btn  # backward-compatible alias
+        top_bar.addWidget(self.side_group)
+
+        self.mode_btn = QPushButton("Float")
+        self.mode_btn.setStyleSheet("padding: 3px 6px;")
+        self.mode_btn.setToolTip("Switch Edge-Dock / Floating mode")
+        self.mode_btn.clicked.connect(self._toggle_dock_mode)
+        top_bar.addWidget(self.mode_btn)
+
+        self.pin_open_btn = QPushButton("📌")
+        self.pin_open_btn.setCheckable(True)
+        self.pin_open_btn.setFixedWidth(28)
+        self.pin_open_btn.setToolTip("Pin Open: pause auto-hide while trading (not Always-on-Top)")
+        self.pin_open_btn.toggled.connect(self._toggle_pin_open)
+        top_bar.addWidget(self.pin_open_btn)
+
+        self.collapse_btn = QPushButton("⟩")
+        self.collapse_btn.setFixedWidth(24)
+        self.collapse_btn.setToolTip("Collapse to edge handle (Alt+T)")
+        self.collapse_btn.clicked.connect(lambda: self.collapse_drawer(animated=True))
+        top_bar.addWidget(self.collapse_btn)
+
+        # v2 Settings (order, layout, fonts, sound, backup)
+        self.settings_btn = QPushButton("⚙")
+        self.settings_btn.setFixedWidth(28)
+        self.settings_btn.setToolTip("Settings: watchlist order, size, fonts, sound, backup")
+        self.settings_btn.clicked.connect(self._open_settings)
+        top_bar.addWidget(self.settings_btn)
+
+        self.more_btn = QPushButton("⋯")
+        self.more_btn.setFixedWidth(28)
+        self.more_btn.setToolTip("More controls: profile, pin, strip, ghost, mute, snap")
+        self.more_menu = QMenu(self)
+        self.more_btn.setMenu(self.more_menu)
+        self.more_btn.setVisible(False)
+        top_bar.addWidget(self.more_btn)
+
         # Refresh / Minimize / Close
         ref_btn = QPushButton("↻")
         ref_btn.setFixedWidth(28)
@@ -650,16 +1404,42 @@ class TelemetryWidget(QWidget):
 
         root_lay.addLayout(top_bar)
 
+        # Secondary control row (used in narrow Edge-Dock sidebar)
+        self.ctrl_row2_widget = QWidget()
+        self.ctrl_row2 = QHBoxLayout(self.ctrl_row2_widget)
+        self.ctrl_row2.setContentsMargins(0, 0, 0, 0)
+        self.ctrl_row2.setSpacing(4)
+        root_lay.addWidget(self.ctrl_row2_widget)
+
+        # Dedicated full-width Left / Right placement row (always visible, both modes)
+        self.side_row_widget = QWidget()
+        sr = QHBoxLayout(self.side_row_widget)
+        sr.setContentsMargins(0, 0, 0, 0)
+        sr.setSpacing(4)
+        sr.addWidget(self.side_group, 1)
+        self.side_left_btn.setMinimumHeight(26)
+        self.side_right_btn.setMinimumHeight(26)
+        root_lay.addWidget(self.side_row_widget)
+        self._secondary_ctrls: List[QWidget] = [
+            self.profile_combo, op_lbl, self.opacity_slider, self.pin_btn,
+            self.strip_btn, self.ghost_btn, self.mute_btn, snap_btn,
+        ]
+        self._chrome_mode: Optional[str] = None
+
         # ---- Macro Event Countdown Banner ----
         self.macro_banner = QFrame()
         self.macro_banner.setObjectName("MacroBanner")
         mb_lay = QHBoxLayout(self.macro_banner)
+        self.macro_banner_layout = mb_lay
         mb_lay.setContentsMargins(10, 4, 10, 4)
         self.macro_event_lbl = QLabel("Next Macro Event: --")
+        self.macro_event_lbl.setWordWrap(True)
+        self.macro_event_lbl.setMinimumWidth(60)
         self.macro_event_lbl.setStyleSheet("color: #E3B341; font-weight: 700; font-size: 11px;")
         mb_lay.addWidget(self.macro_event_lbl)
         mb_lay.addStretch()
         self.alert_pulse_lbl = QLabel("")
+        self.alert_pulse_lbl.setWordWrap(True)
         self.alert_pulse_lbl.setStyleSheet("font-weight: 800; font-size: 11px;")
         mb_lay.addWidget(self.alert_pulse_lbl)
         root_lay.addWidget(self.macro_banner)
@@ -683,12 +1463,30 @@ class TelemetryWidget(QWidget):
         self.grid.setColumnStretch(1, 1)
         self.grid.setRowStretch(0, 1)
         self.grid.setRowStretch(1, 1)
-        root_lay.addWidget(self.grid_container, 1)
+        self.zones_scroll = QScrollArea()
+        self.zones_scroll.setWidgetResizable(True)
+        self.zones_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.zones_scroll.setWidget(self.grid_container)
+        self.zones_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        for wdg in (self.zones_scroll, self.zones_scroll.viewport(), self.grid_container):
+            wdg.setAutoFillBackground(False)
+            wdg.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        self.zones_scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        self.zones_scroll.viewport().setStyleSheet("background: transparent; border: none;")
+        self.grid_container.setStyleSheet("background: transparent; border: none;")
+        root_lay.addWidget(self.zones_scroll, 1)
+        self._layout_mode: Optional[str] = None
+        self._apply_zone_layout()
 
         # Bottom resize grip row
         grip_row = QHBoxLayout()
         grip_row.setContentsMargins(2, 0, 0, 0)
         self.footer_lbl = QLabel("Ctrl+Shift+M: Panic Mute  •  Ctrl+Shift+G: Ghost Click-Through")
+        self.footer_lbl.setWordWrap(False)
+        self.footer_lbl.setMinimumWidth(20)
         self.footer_lbl.setStyleSheet("color: #6E7681; font-size: 10px;")
         grip_row.addWidget(self.footer_lbl)
         grip_row.addStretch()
@@ -698,6 +1496,7 @@ class TelemetryWidget(QWidget):
         root_lay.addLayout(grip_row)
 
         self._apply_profile(cur_prof)
+        self._adapt_chrome_for_mode()
         if self.config["window"].get("compact_strip", False):
             self._toggle_compact_strip(True)
 
@@ -711,6 +1510,7 @@ class TelemetryWidget(QWidget):
 
         hdr = QHBoxLayout()
         lbl = QLabel("1. GLOBAL CURRENCIES INDEX")
+        self._zone_titles = [(lbl, "1. GLOBAL CURRENCIES INDEX", "1. CURRENCIES")]
         lbl.setStyleSheet("font-weight: 800; color: #79C0FF; font-size: 11px;")
         self.fx_badge = StatusBadge("RECONNECTING")
         hdr.addWidget(lbl)
@@ -719,12 +1519,14 @@ class TelemetryWidget(QWidget):
         lay.addLayout(hdr)
 
         self.fx_rows_layout = QVBoxLayout()
-        self.fx_rows_layout.setSpacing(4)
+        self.fx_rows_layout.setSpacing(5)
         placeholder = QLabel("Loading DXY & major FX pairs...")
+        placeholder.setMinimumWidth(20)
         placeholder.setStyleSheet("color: #8B949E;")
         self.fx_rows_layout.addWidget(placeholder)
         lay.addLayout(self.fx_rows_layout)
         lay.addStretch()
+        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.MinimumExpanding)
         return card
 
     # ---- Zone 2: Fed Rate Monitor ----
@@ -737,6 +1539,7 @@ class TelemetryWidget(QWidget):
 
         hdr = QHBoxLayout()
         lbl = QLabel("2. FED RATE MONITOR")
+        self._zone_titles.append((lbl, "2. FED RATE MONITOR", "2. FED RATE"))
         lbl.setStyleSheet("font-weight: 800; color: #D2A8FF; font-size: 11px;")
         self.fed_badge = StatusBadge("RECONNECTING")
         hdr.addWidget(lbl)
@@ -755,19 +1558,21 @@ class TelemetryWidget(QWidget):
         lay.addLayout(rate_row)
 
         self.fed_source_lbl = QLabel("Implied probabilities (FRED + ZQ=F)")
+        self.fed_source_lbl.setMinimumWidth(20)
         self.fed_source_lbl.setStyleSheet("color: #8B949E; font-size: 10px;")
         lay.addWidget(self.fed_source_lbl)
 
         self.prob_bars: Dict[str, tuple[QProgressBar, QLabel]] = {}
         for key, title, color in [
-            ("cut", "Rate Cut (-25bp)", "#3FB950"),
-            ("hold", "Hold (No Change)", "#58A6FF"),
-            ("hike", "Rate Hike (+25bp)", "#F85149"),
+            ("cut", "Cut (-25bp)", "#3FB950"),
+            ("hold", "Hold", "#58A6FF"),
+            ("hike", "Hike (+25bp)", "#F85149"),
         ]:
             row = QHBoxLayout()
             t_lbl = QLabel(title)
-            t_lbl.setFixedWidth(115)
+            t_lbl.setFixedWidth(92)
             bar = QProgressBar()
+            bar.setMinimumWidth(24)
             bar.setRange(0, 100)
             bar.setTextVisible(False)
             bar.setStyleSheet(
@@ -779,6 +1584,7 @@ class TelemetryWidget(QWidget):
             pct_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             pct_lbl.setStyleSheet(f"color: {color}; font-weight: 700;")
             row.addWidget(t_lbl)
+            self._prob_titles = getattr(self, "_prob_titles", []) + [t_lbl]
             row.addWidget(bar, 1)
             row.addWidget(pct_lbl)
             lay.addLayout(row)
@@ -797,6 +1603,7 @@ class TelemetryWidget(QWidget):
 
         hdr = QHBoxLayout()
         lbl = QLabel("3. USA GOVERNMENT BONDS")
+        self._zone_titles.append((lbl, "3. USA GOVERNMENT BONDS", "3. US BONDS"))
         lbl.setStyleSheet("font-weight: 800; color: #FFA657; font-size: 11px;")
         self.bonds_badge = StatusBadge("RECONNECTING")
         hdr.addWidget(lbl)
@@ -807,6 +1614,7 @@ class TelemetryWidget(QWidget):
         self.bond_cards_grid = QGridLayout()
         self.bond_cards_grid.setSpacing(6)
         self.bond_labels: Dict[str, tuple[QLabel, QLabel]] = {}
+        self._bond_cards: List[QFrame] = []
         for idx, tenor in enumerate(["2Y", "5Y", "10Y", "30Y"]):
             box = QFrame()
             box.setStyleSheet("background: rgba(14, 19, 27, 210); border: 1px solid #2D3748; border-radius: 8px;")
@@ -822,18 +1630,24 @@ class TelemetryWidget(QWidget):
             bl.addWidget(t)
             bl.addWidget(val)
             bl.addWidget(bps)
+            box.setMinimumHeight(76)
+            box.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+            bl.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
+            self._bond_cards.append(box)
             self.bond_cards_grid.addWidget(box, idx // 2, idx % 2)
             self.bond_labels[tenor] = (val, bps)
         lay.addLayout(self.bond_cards_grid)
 
         # 2Y-10Y Spread indicator
         self.spread_frame = QFrame()
+        self.spread_frame.setMinimumWidth(0)
         self.spread_frame.setStyleSheet(
             "background: rgba(20, 30, 44, 220); border: 1px solid #30363D; border-radius: 8px;"
         )
         sp_lay = QHBoxLayout(self.spread_frame)
         sp_lay.setContentsMargins(8, 5, 8, 5)
-        sp_title = QLabel("2Y–10Y Yield Spread:")
+        sp_title = QLabel("2Y–10Y Spread:")
+        sp_title.setMinimumWidth(20)
         sp_title.setStyleSheet("font-weight: 700; color: #C9D1D9;")
         self.spread_val_lbl = QLabel("-- bps")
         self.spread_val_lbl.setStyleSheet("font-weight: 800; font-size: 13px;")
@@ -857,6 +1671,7 @@ class TelemetryWidget(QWidget):
 
         hdr = QHBoxLayout()
         lbl = QLabel("4. LIVE CRYPTO & RAPID ALERTS")
+        self._zone_titles.append((lbl, "4. LIVE CRYPTO & RAPID ALERTS", "4. CRYPTO & ALERTS"))
         lbl.setStyleSheet("font-weight: 800; color: #3FB950; font-size: 11px;")
         self.crypto_badge = StatusBadge("RECONNECTING")
         hdr.addWidget(lbl)
@@ -868,6 +1683,7 @@ class TelemetryWidget(QWidget):
         tools = QHBoxLayout()
         tools.setSpacing(4)
         coins_btn = QPushButton("Coins ▾")
+        self._coins_btn = coins_btn
         coins_btn.clicked.connect(self._open_coin_selector)
         cfg_btn = QPushButton("Alerts ⚙")
         cfg_btn.clicked.connect(self._open_alert_settings)
@@ -880,7 +1696,8 @@ class TelemetryWidget(QWidget):
         self.log_btn = QPushButton("Log (0)")
         self.log_btn.setCheckable(True)
         self.log_btn.toggled.connect(self._toggle_alert_drawer)
-        for b in (coins_btn, cfg_btn, test_pump_btn, test_dump_btn, self.log_btn):
+        self._zone4_tools = [coins_btn, cfg_btn, test_pump_btn, test_dump_btn, self.log_btn]
+        for b in self._zone4_tools:
             tools.addWidget(b)
         tools.addStretch()
         lay.addLayout(tools)
@@ -908,7 +1725,7 @@ class TelemetryWidget(QWidget):
         )
         lay.addWidget(self.alert_drawer)
 
-        self._rebuild_crypto_rows(self.config["crypto"]["selected_coins"])
+        self._rebuild_crypto_rows(ordered_watchlist(self.config))
         return card
 
     def _rebuild_crypto_rows(self, coins: List[str]) -> None:
@@ -945,6 +1762,7 @@ class TelemetryWidget(QWidget):
             self.crypto_rows_layout.insertWidget(self.crypto_rows_layout.count() - 1, row_frame)
             self._crypto_rows[coin] = {
                 "frame": row_frame,  # type: ignore
+                "sym": sym_lbl,
                 "price": price_lbl,
                 "chg": chg_lbl,
                 "fund": fund_lbl,
@@ -954,9 +1772,12 @@ class TelemetryWidget(QWidget):
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+Shift+M"), self, activated=lambda: self.mute_btn.toggle())
         QShortcut(QKeySequence("Ctrl+Shift+G"), self, activated=lambda: self.ghost_btn.toggle())
+        self.dock_shortcut = QShortcut(QKeySequence("Alt+T"), self, activated=self.toggle_drawer)
+        self.dock_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
         self._hotkey_filter = _WinGlobalHotkeyFilter(
             on_mute=lambda: self.mute_btn.toggle(),
             on_ghost=lambda: self.ghost_btn.toggle(),
+            on_dock_toggle=self.toggle_drawer,
         )
         app = QApplication.instance()
         if app and self._hotkey_filter.register():
@@ -1009,8 +1830,11 @@ class TelemetryWidget(QWidget):
         for q in quotes:
             row = QFrame()
             row.setStyleSheet("background: rgba(14, 19, 27, 190); border-radius: 6px;")
+            row.setMinimumHeight(28)
+            row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
             rl = QHBoxLayout(row)
-            rl.setContentsMargins(8, 3, 8, 3)
+            rl.setContentsMargins(8, 5, 8, 5)
+            rl.setSizeConstraint(QHBoxLayout.SizeConstraint.SetMinimumSize)
             name = QLabel(q.label)
             name.setFixedWidth(74)
             name.setStyleSheet("font-weight: 700; color: #E6EDF3;")
@@ -1034,6 +1858,9 @@ class TelemetryWidget(QWidget):
             if q.label == "DXY":
                 self._last_dxy_str = f"DXY {q.price:.2f} ({q.change_pct_24h:+.2f}%)"
                 self._refresh_compact_summary()
+        if hasattr(self, "zones_scroll"):
+            self.zone1.layout().activate()
+            self._apply_panel_sizes()
 
     @Slot(object)
     def _on_fed_payload(self, payload: PanelPayload) -> None:
@@ -1093,6 +1920,8 @@ class TelemetryWidget(QWidget):
     @Slot(str, str)
     def _on_crypto_status(self, status: str, source: str) -> None:
         self.crypto_badge.set_status(status, source)
+        if hasattr(self, "heartbeat_dot"):
+            self._set_heartbeat(self._map_feed_status(status))
 
     @Slot(object)
     def _on_funding_rates(self, rates: Dict[str, float]) -> None:
@@ -1140,6 +1969,8 @@ class TelemetryWidget(QWidget):
 
     @Slot(object)
     def _on_alert_event(self, event: AlertEvent) -> None:
+        if hasattr(self, "edge_handle") and self.is_collapsed():
+            self.flash_handle(event.direction, 2000)
         is_pump = event.direction == "pump"
         color = "#3FB950" if is_pump else "#F85149"
         bg = "rgba(20, 60, 36, 230)" if is_pump else "rgba(75, 22, 26, 230)"
@@ -1183,7 +2014,9 @@ class TelemetryWidget(QWidget):
         now = datetime.now(timezone.utc)
         self.fomc_cd_lbl.setText(f"Next FOMC: {format_countdown(self._next_fomc_utc, now)}")
         ev_name, ev_dt = get_next_macro_event(now)
-        self.macro_event_lbl.setText(f"Next Macro Event: {ev_name} in {format_countdown(ev_dt, now)}")
+        self._macro_event_name = ev_name
+        self._macro_event_cd = format_countdown(ev_dt, now)
+        self._refresh_macro_banner_text()
 
     def _refresh_compact_summary(self) -> None:
         self.compact_summary_lbl.setText(f"  {self._last_dxy_str}  |  {self._last_10y_str}  |  {self._last_btc_str}")
@@ -1228,11 +2061,19 @@ class TelemetryWidget(QWidget):
         self.config["alerts"]["muted"] = bool(checked)
         self.alert_engine.set_muted(checked)
         self.mute_btn.setText("MUTED" if checked else "Mute")
+        dlg = getattr(self, "_settings_dialog", None)
+        if dlg is not None and hasattr(dlg, "mute_check"):
+            dlg.sync_sound_controls()
         self._persist_config()
 
     def _toggle_compact_strip(self, checked: bool) -> None:
+        # Showing the zones again lets the layout shrink the window, so capture first.
+        restore_h = self._full_height
         self.config["window"]["compact_strip"] = bool(checked)
         self.grid_container.setVisible(not checked)
+        self.zones_scroll.setVisible(not checked)
+        self.ctrl_row2_widget.setVisible((not checked) and self._is_edge_mode())
+        self.side_row_widget.setVisible(not checked)
         self.macro_banner.setVisible(not checked)
         self.footer_lbl.setVisible(not checked)
         self.compact_summary_lbl.setVisible(checked)
@@ -1240,7 +2081,9 @@ class TelemetryWidget(QWidget):
             self._full_height = max(440, self.height())
             self.resize(self.width(), 58)
         else:
-            self.resize(self.width(), self._full_height)
+            target_h = restore_h
+            self.resize(self.width(), target_h)
+            self._full_height = target_h
         self._persist_config()
 
     def _toggle_alert_drawer(self, checked: bool) -> None:
@@ -1253,7 +2096,10 @@ class TelemetryWidget(QWidget):
             self,
         )
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            chosen = dlg.get_selected()
+            picked = dlg.get_selected()
+            prev = ordered_watchlist(self.config)
+            chosen = [c for c in prev if c in picked] + [c for c in picked if c not in prev]
+            self.config["crypto"]["watchlistOrder"] = list(chosen)
             self.config["crypto"]["selected_coins"] = chosen
             avail = list(dict.fromkeys(self.config["crypto"]["available_coins"] + chosen))
             self.config["crypto"]["available_coins"] = avail
@@ -1312,15 +2158,39 @@ class TelemetryWidget(QWidget):
 
     def mousePressEvent(self, event: Any) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            edges = self._resize_edges_at(event.position().toPoint())
+            if edges:
+                self._resize_state = (edges, QRect(self.geometry()), event.globalPosition().toPoint())
+                event.accept()
+                return
+            if self._is_edge_mode():
+                event.accept()  # docked drawer stays glued to the screen edge
+                return
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
 
     def mouseMoveEvent(self, event: Any) -> None:
+        state = getattr(self, "_resize_state", None)
+        if state is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            self._apply_interactive_resize(event.globalPosition().toPoint())
+            event.accept()
+            return
         if self._drag_pos is not None and (event.buttons() & Qt.MouseButton.LeftButton):
             self.move(event.globalPosition().toPoint() - self._drag_pos)
             event.accept()
+            return
+        if not (event.buttons() & Qt.MouseButton.LeftButton):
+            self.setCursor(self._cursor_for_edges(self._resize_edges_at(event.position().toPoint())))
 
     def mouseReleaseEvent(self, event: Any) -> None:
+        if getattr(self, "_resize_state", None) is not None:
+            self._resize_state = None
+            self._persist_config()
+            event.accept()
+            return
+        if self._is_edge_mode():
+            event.accept()
+            return
         if self._drag_pos is not None:
             self._drag_pos = None
             # Edge auto-snap within 22px
@@ -1341,6 +2211,18 @@ class TelemetryWidget(QWidget):
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
+        if getattr(self, "_collapsed", False) and hasattr(self, "edge_handle"):
+            self.edge_handle.setGeometry(0, 0, self.width(), self.height())
+        if hasattr(self, "more_btn") and hasattr(self, "_secondary_ctrls"):
+            self._adapt_floating_header()
+        if hasattr(self, "_zone_titles") and self._crypto_rows:
+            narrow = self._is_edge_mode() and self.width() < 300
+            if narrow != getattr(self, "_narrow_rows", None):
+                self._narrow_rows = narrow
+                self._adapt_zone_density()
+        if hasattr(self, "macro_banner_layout"):
+            self._adapt_macro_banner()
+            self._apply_panel_sizes()
         if not self.config["window"].get("compact_strip", False):
             self._full_height = self.height()
 
@@ -1357,6 +2239,816 @@ class TelemetryWidget(QWidget):
             save_config_safe(self.config_path, self.config)
         except Exception as exc:
             logger.debug("Config save error: %s", exc)
+
+
+    # ======================= v2.0: ordering, layout, typography =======================
+    def _is_edge_mode(self) -> bool:
+        return str(self.config.get("dock", {}).get("mode", "edge")) == "edge"
+
+    def _max_dock_height(self) -> int:
+        screen = self.screen() or QApplication.primaryScreen()
+        sh = screen.availableGeometry().height() if screen else 1080
+        return max(300, int(sh * 0.9))
+
+    def _apply_zone_layout(self) -> None:
+        """Edge mode: vertical stack in a scroll area. Floating: classic 2x2 grid."""
+        mode = "edge" if self._is_edge_mode() else "floating"
+        if mode == self._layout_mode:
+            return
+        self._layout_mode = mode
+        zones = [self.zone1, self.zone2, self.zone3, self.zone4]
+        for z in zones:
+            self.grid.removeWidget(z)
+        if mode == "edge":
+            # Crypto watchlist first in the narrow sidebar, then macro zones
+            for i, z in enumerate([self.zone4, self.zone1, self.zone2, self.zone3]):
+                self.grid.addWidget(z, i, 0)
+                z.setMinimumHeight(150 if z is not self.zone4 else 220)
+            self.grid.setColumnStretch(0, 1)
+            self.grid.setColumnStretch(1, 0)
+        else:
+            self.grid.addWidget(self.zone1, 0, 0)
+            self.grid.addWidget(self.zone2, 0, 1)
+            self.grid.addWidget(self.zone3, 1, 0)
+            self.grid.addWidget(self.zone4, 1, 1)
+            for z in zones:
+                z.setMinimumHeight(0)
+            self.grid.setColumnStretch(0, 1)
+            self.grid.setColumnStretch(1, 1)
+        for z in zones:
+            z.setVisible(True)
+        self._apply_profile(str(self.config["window"].get("profile", "Full 4-Zone")))
+
+    def set_watchlist_order(self, order: List[str]) -> None:
+        current = ordered_watchlist(self.config)
+        cleaned = [c.upper() for c in order if c.upper() in current]
+        cleaned += [c for c in current if c not in cleaned]
+        if not cleaned:
+            return
+        self.config["crypto"]["watchlistOrder"] = list(cleaned)
+        self.config["crypto"]["selected_coins"] = list(cleaned)
+        self._rebuild_crypto_rows(cleaned)
+        self._persist_config()
+
+    def move_coin(self, coin: str, delta: int) -> bool:
+        order = ordered_watchlist(self.config)
+        coin = coin.upper()
+        if coin not in order:
+            return False
+        i = order.index(coin)
+        j = i + delta
+        if j < 0 or j >= len(order):
+            return False
+        order[i], order[j] = order[j], order[i]
+        self.set_watchlist_order(order)
+        return True
+
+    def rendered_coin_order(self) -> List[str]:
+        """Coins in the order their rows currently appear in Zone 4."""
+        out: List[str] = []
+        frames = {id(v["frame"]): c for c, v in self._crypto_rows.items()}
+        for i in range(self.crypto_rows_layout.count()):
+            w = self.crypto_rows_layout.itemAt(i).widget()
+            if w is not None and id(w) in frames:
+                out.append(frames[id(w)])
+        return out
+
+    def set_dimensions(self, width: Optional[int] = None, height: Optional[int] = None) -> None:
+        win = self.config["window"]
+        w = int(width if width is not None else self.width())
+        h = int(height if height is not None else win.get("height", self.height()))
+        if self._is_edge_mode():
+            w = max(240, min(420, w))
+        else:
+            w = max(FLOAT_MIN_WIDTH, min(1100, w))
+        h = max(300, min(self._max_dock_height(), h))
+        win["width"] = w
+        win["height"] = h
+        self._full_height = h
+        if self._is_edge_mode() and not getattr(self, "_collapsed", False):
+            if not win.get("compact_strip", False):
+                target = self.expanded_geometry()
+                self.setGeometry(target)
+            else:
+                self.resize(w, self.height())
+                self._place_expanded(animated=False)
+        elif not win.get("compact_strip", False):
+            self.resize(w, h)
+        else:
+            self.resize(w, self.height())
+        self._sync_size_controls()
+        self._persist_config()
+
+    def _sync_size_controls(self) -> None:
+        dlg = getattr(self, "_settings_dialog", None)
+        if dlg is None:
+            return
+        win = self.config["window"]
+        for slider, val in ((dlg.width_slider, int(win["width"])), (dlg.height_slider, int(win["height"]))):
+            slider.blockSignals(True)
+            slider.setValue(max(slider.minimum(), min(slider.maximum(), val)))
+            slider.blockSignals(False)
+        dlg.refresh_size_ranges()
+
+    def apply_typography(self, **changes: Any) -> None:
+        typo = self.config.setdefault("typography", {})
+        typo.update({k: v for k, v in changes.items() if v is not None})
+        normalize_config(self.config, self.config)
+        self._apply_typography()
+        self._persist_config()
+
+    def _apply_typography(self) -> None:
+        typo = self.config.get("typography", {})
+        fam = str(typo.get("fontFamily", "Segoe UI"))
+        size = int(typo.get("fontSize", 11))
+        weight = int(typo.get("fontWeight", 500))
+        pad = int(typo.get("rowPadding", 5))
+        font = QFont(fam)
+        font.setPointSize(size)
+        font.setWeight(QFont.Weight(weight) if weight in (400, 500, 600, 700) else QFont.Weight.Medium)
+        self.setFont(font)
+        base_stack = f'"{fam}", "Segoe UI", sans-serif'
+        self.setStyleSheet(
+            DARK_QSS
+            + f'\nQWidget {{ font-family: {base_stack}; font-size: {size}pt; font-weight: {weight}; }}\n'
+        )
+        numeric_css = f"font-family: {MONO_STACK}; font-size: {size}pt; font-weight: {weight};"
+        for row in self._crypto_rows.values():
+            rl = row["frame"].layout()
+            rl.setContentsMargins(8, pad, 8, pad)
+            row["price"].setStyleSheet(numeric_css + " color: #E6EDF3;")
+            row["chg"].setStyleSheet(numeric_css + " color: #8B949E;")
+            row["sym"].setStyleSheet(f"font-weight: {max(weight, 600)}; color: #F0F6FC;")
+        self._row_padding = pad
+        if hasattr(self, "_zone_titles"):
+            self._adapt_zone_density()
+
+    def _open_settings(self) -> None:
+        dlg = getattr(self, "_settings_dialog", None)
+        if dlg is None:
+            dlg = SettingsDialog(self)
+            self._settings_dialog = dlg
+        else:
+            dlg.refresh_order_list()
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def apply_full_config(self, cfg: Dict[str, Any]) -> None:
+        """Replace live config (e.g. after import) and refresh every dependent control."""
+        self.config.clear()
+        self.config.update(cfg)
+        normalize_config(self.config, self.config)
+        self.alert_engine.update_settings(self.config["alerts"])
+        self._rebuild_crypto_rows(ordered_watchlist(self.config))
+        self._layout_mode = None
+        self._apply_zone_layout()
+        self.set_dimensions(self.config["window"]["width"], self.config["window"]["height"])
+        self._apply_typography()
+        self.opacity_slider.setValue(int(round(float(self.config["window"]["opacity"]) * 100)))
+        self.mute_btn.setChecked(bool(self.config["alerts"].get("muted", False)))
+        if self.on_coins_changed:
+            self.on_coins_changed(ordered_watchlist(self.config))
+        self._persist_config()
+
+    def _resize_edges_at(self, pos: QPoint) -> str:
+        """Return edges ('l','r','t','b' combos) under pos for interactive resizing."""
+        if getattr(self, "_collapsed", False) or self.config["window"].get("compact_strip", False):
+            return ""
+        m = 8
+        x, y, w, h = pos.x(), pos.y(), self.width(), self.height()
+        edges = ""
+        if self._is_edge_mode():
+            # Only the inner edge (away from the screen edge) resizes width; top/bottom resize height
+            if self._dock_side() == "right" and x <= m:
+                edges += "l"
+            elif self._dock_side() == "left" and x >= w - m:
+                edges += "r"
+        else:
+            if x <= m:
+                edges += "l"
+            elif x >= w - m:
+                edges += "r"
+        if y <= m:
+            edges += "t"
+        elif y >= h - m:
+            edges += "b"
+        return edges
+
+    def _inner_edge_hit(self, pos: QPoint) -> bool:
+        return bool(self._resize_edges_at(pos))
+
+    def _cursor_for_edges(self, edges: str) -> Qt.CursorShape:
+        if edges in ("lt", "rb"):
+            return Qt.CursorShape.SizeFDiagCursor
+        if edges in ("rt", "lb"):
+            return Qt.CursorShape.SizeBDiagCursor
+        if edges in ("l", "r"):
+            return Qt.CursorShape.SizeHorCursor
+        if edges in ("t", "b"):
+            return Qt.CursorShape.SizeVerCursor
+        return Qt.CursorShape.ArrowCursor
+
+    def _apply_interactive_resize(self, gpos: QPoint) -> None:
+        edges, start_geo, start_g = self._resize_state
+        dx = gpos.x() - start_g.x()
+        dy = gpos.y() - start_g.y()
+        w, h = start_geo.width(), start_geo.height()
+        if "l" in edges:
+            w -= dx
+        elif "r" in edges:
+            w += dx
+        if "t" in edges:
+            h -= dy
+        elif "b" in edges:
+            h += dy
+        win = self.config["window"]
+        if self._is_edge_mode():
+            w = max(240, min(420, int(w)))
+        else:
+            w = max(FLOAT_MIN_WIDTH, min(1100, int(w)))
+        h = max(300, min(self._max_dock_height(), int(h)))
+        if self._is_edge_mode():
+            win["width"] = w
+            if "t" in edges or "b" in edges:
+                win["height"] = h
+            self.set_dimensions(width=w, height=win["height"])
+            return
+        # Floating: keep the opposite edge anchored
+        nx, ny = start_geo.x(), start_geo.y()
+        if "l" in edges:
+            nx = start_geo.right() - w + 1
+        if "t" in edges:
+            ny = start_geo.bottom() - h + 1
+        win["width"] = w
+        win["height"] = h
+        self._full_height = h
+        self.setGeometry(nx, ny, w, h)
+        win["x"], win["y"] = nx, ny
+        self._sync_size_controls()
+
+
+    def _adapt_chrome_for_mode(self) -> None:
+        """Edge sidebar is narrow: move secondary controls to a second row and shrink labels."""
+        mode = "edge" if self._is_edge_mode() else "floating"
+        if mode == self._chrome_mode:
+            return
+        self._chrome_mode = mode
+        target = self.ctrl_row2 if mode == "edge" else self.top_bar
+        for wdg in self._secondary_ctrls:
+            self.top_bar.removeWidget(wdg)
+            self.ctrl_row2.removeWidget(wdg)
+        if mode == "edge":
+            # Secondary controls stay reachable through the ⋯ menu (kept hidden here)
+            for wdg in self._secondary_ctrls:
+                wdg.hide()
+            self.title_lbl.setText("⚡ TELEMETRY")
+            self.profile_combo.setMaximumWidth(118)
+        else:
+            # reinsert before settings button
+            idx = self.top_bar.indexOf(self.settings_btn)
+            for off, wdg in enumerate(self._secondary_ctrls):
+                self.top_bar.insertWidget(idx + off, wdg)
+                wdg.show()
+            self.title_lbl.setText("⚡ FINANCIAL TELEMETRY")
+            self.profile_combo.setMaximumWidth(16777215)
+        # Edge sidebar: dock controls live on the second row so the header never overlaps
+        dock_ctrls = [self.heartbeat_dot, self.mode_btn, self.pin_open_btn, self.collapse_btn]
+        for wdg in dock_ctrls:
+            self.top_bar.removeWidget(wdg)
+            self.ctrl_row2.removeWidget(wdg)
+        if mode == "edge":
+            for wdg in dock_ctrls:
+                self.ctrl_row2.addWidget(wdg)
+            self.ctrl_row2.addStretch()
+        else:
+            idx = self.top_bar.indexOf(self.settings_btn)
+            for off, wdg in enumerate(dock_ctrls):
+                self.top_bar.insertWidget(idx + off, wdg)
+        self.ctrl_row2_widget.setVisible(mode == "edge")
+        self.more_btn.setVisible(mode == "edge")
+        self._rebuild_more_menu()
+        for b in getattr(self, "_zone4_tools", []):
+            b.setStyleSheet("padding: 3px 4px; font-size: 10px;" if mode == "edge" else "")
+        if hasattr(self, "footer_lbl"):
+            self.footer_lbl.setText("Alt+T Dock · Ctrl+Shift+M Mute · Ctrl+Shift+G Ghost")
+            self.footer_lbl.setStyleSheet(
+                "color: #6E7681; font-size: 9px;" if mode == "edge" else "color: #6E7681; font-size: 10px;"
+            )
+        for z in (self.zone1, self.zone2, self.zone3, self.zone4):
+            z.setMinimumWidth(0)
+        self.setMinimumWidth(240 if mode == "edge" else FLOAT_MIN_WIDTH)
+        self._adapt_zone_density()
+        self._adapt_floating_header()
+        if hasattr(self, "macro_banner_layout"):
+            self._adapt_macro_banner()
+            self._apply_panel_sizes()
+
+
+    def _rebuild_more_menu(self) -> None:
+        m = self.more_menu
+        m.clear()
+        prof = m.addMenu("Profile")
+        for name in ["Full 4-Zone", "Macro Focus", "Crypto Scalping"]:
+            act = prof.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(self.profile_combo.currentText() == name)
+            act.triggered.connect(lambda _c=False, n=name: self.profile_combo.setCurrentText(n))
+        m.addAction("Toggle Always on Top", lambda: self.pin_btn.toggle())
+        m.addAction("Toggle Compact Strip", lambda: self.strip_btn.toggle())
+        m.addAction("Toggle Ghost Click-Through", lambda: self.ghost_btn.toggle())
+        m.addAction("Toggle Panic Mute", lambda: self.mute_btn.toggle())
+        snap = m.addMenu("Snap")
+        for label, corner in [
+            ("Top-Left", "top-left"), ("Top-Right", "top-right"),
+            ("Bottom-Left", "bottom-left"), ("Bottom-Right", "bottom-right"),
+        ]:
+            snap.addAction(label, lambda _c=False, cr=corner: self.snap_to_corner(cr))
+        m.addAction("Settings…", self._open_settings)
+
+
+    # ======================= v2.0: edge docking, heartbeat, Alt+T =======================
+    def _setup_edge_dock(self) -> None:
+        self._collapsed = False
+        self._anim: Optional[QPropertyAnimation] = None
+        self._feed_state = "delayed"
+        self._flash_direction: Optional[str] = None
+        self.edge_handle = EdgeHandle(self)
+        self.edge_handle.hover_entered.connect(lambda: self.expand_drawer(animated=True))
+        self.edge_handle.clicked.connect(lambda: self.expand_drawer(animated=True))
+        self.edge_handle.hide()
+        self._autohide_timer = QTimer(self)
+        self._autohide_timer.setSingleShot(True)
+        self._autohide_timer.timeout.connect(self._on_autohide_timeout)
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setSingleShot(True)
+        self._flash_timer.timeout.connect(self._clear_handle_flash)
+        self.setMouseTracking(True)
+        self.root_frame.setMouseTracking(True)
+        dock = self.config.setdefault("dock", {})
+        self.pin_open_btn.blockSignals(True)
+        self.pin_open_btn.setChecked(bool(dock.get("pinnedOpen", False)))
+        self.pin_open_btn.blockSignals(False)
+        self._refresh_dock_buttons()
+        self._set_heartbeat(self._feed_state)
+        if self._is_edge_mode():
+            self._place_expanded(animated=False)
+
+    def is_collapsed(self) -> bool:
+        return bool(getattr(self, "_collapsed", False))
+
+    def _screen_rect(self) -> QRect:
+        screen = self.screen() or QApplication.primaryScreen()
+        return screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
+
+    def _dock_side(self) -> str:
+        return str(self.config.get("dock", {}).get("dockSide", "right"))
+
+    def expanded_geometry(self) -> QRect:
+        avail = self._screen_rect()
+        win = self.config["window"]
+        w = max(240, min(420, int(win.get("width", 360))))
+        h = max(300, min(int(avail.height() * 0.95), int(win.get("height", 760))))
+        h = min(h, avail.height())
+        x = avail.left() if self._dock_side() == "left" else avail.right() - w + 1
+        y = avail.top() + max(0, (avail.height() - h) // 2)
+        return QRect(x, y, w, h)
+
+    def collapsed_geometry(self) -> QRect:
+        avail = self._screen_rect()
+        dock = self.config.get("dock", {})
+        hw = max(6, min(16, int(dock.get("handleWidth", 8))))
+        hh = max(60, min(400, int(dock.get("handleHeight", 140))))
+        hh = min(hh, avail.height())
+        x = avail.left() if self._dock_side() == "left" else avail.right() - hw + 1
+        y = avail.top() + max(0, (avail.height() - hh) // 2)
+        return QRect(x, y, hw, hh)
+
+    def _animate_to(self, target: QRect, animated: bool, on_done: Optional[Callable[[], None]] = None) -> None:
+        if self._anim is not None:
+            self._anim.stop()
+            self._anim = None
+        dur = int(self.config.get("dock", {}).get("slideDurationMs", 180))
+        if not animated or dur <= 0 or not self.isVisible():
+            self.setGeometry(target)
+            if on_done:
+                on_done()
+            return
+        anim = QPropertyAnimation(self, b"geometry", self)
+        anim.setDuration(dur)
+        anim.setStartValue(self.geometry())
+        anim.setEndValue(target)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        if on_done:
+            anim.finished.connect(on_done)
+        self._anim = anim
+        anim.start()
+
+    def _place_expanded(self, animated: bool = False) -> None:
+        if not self._is_edge_mode():
+            return
+        self.setMinimumWidth(240)
+        self.setMaximumWidth(16777215)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16777215)
+        self._animate_to(self.expanded_geometry(), animated)
+
+    def _show_handle_only(self, show_handle: bool) -> None:
+        self.root_frame.setVisible(not show_handle)
+        if show_handle:
+            self.edge_handle.setGeometry(0, 0, self.width(), self.height())
+            self.edge_handle.side = self._dock_side()
+            self.edge_handle.show()
+            self.edge_handle.raise_()
+        else:
+            self.edge_handle.hide()
+
+    def collapse_drawer(self, animated: bool = True) -> None:
+        if not self._is_edge_mode() or self._collapsed:
+            return
+        self._autohide_timer.stop()
+        self._collapsed = True
+        target = self.collapsed_geometry()
+
+        def finish() -> None:
+            if self._collapsed:
+                self.setMinimumSize(target.size())
+                self.setMaximumSize(target.size())
+                self.setGeometry(target)
+                self._show_handle_only(True)
+
+        # shrink constraints first so the animation can reach handle size
+        self.setMinimumSize(1, 1)
+        self.setMaximumSize(16777215, 16777215)
+        self.root_frame.setVisible(False)
+        self._animate_to(target, animated, finish)
+
+    def expand_drawer(self, animated: bool = True) -> None:
+        if not self._is_edge_mode():
+            return
+        self._autohide_timer.stop()
+        was_collapsed = self._collapsed
+        self._collapsed = False
+        self.setMinimumSize(1, 1)
+        self.setMaximumSize(16777215, 16777215)
+        self.setMinimumWidth(240)
+        self._show_handle_only(False)
+        self._animate_to(self.expanded_geometry(), animated and was_collapsed)
+
+    def toggle_drawer(self) -> None:
+        """Alt+T: expand/collapse the edge drawer (in floating mode, show/hide the widget)."""
+        if not self._is_edge_mode():
+            self._toggle_visibility()
+            return
+        if self._collapsed:
+            self.expand_drawer(animated=True)
+        else:
+            self.collapse_drawer(animated=True)
+
+    def _settings_is_open(self) -> bool:
+        for name in ("_settings_dialog",):
+            dlg = getattr(self, name, None)
+            if dlg is not None and dlg.isVisible():
+                return True
+        return QApplication.activeModalWidget() is not None
+
+    def _on_autohide_timeout(self) -> None:
+        dock = self.config.get("dock", {})
+        if not self._is_edge_mode() or self._collapsed:
+            return
+        if not dock.get("autoHide", True) or dock.get("pinnedOpen", False) or self._settings_is_open():
+            return
+        if self.underMouse():
+            return
+        self.collapse_drawer(animated=True)
+
+    def _schedule_autohide(self) -> None:
+        dock = self.config.get("dock", {})
+        if not self._is_edge_mode() or self._collapsed:
+            return
+        if not dock.get("autoHide", True) or dock.get("pinnedOpen", False):
+            return
+        self._autohide_timer.start(int(dock.get("autoHideDelayMs", 600)))
+
+    def enterEvent(self, event: Any) -> None:
+        self._autohide_timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: Any) -> None:
+        self._schedule_autohide()
+        super().leaveEvent(event)
+
+    def _toggle_pin_open(self, checked: bool) -> None:
+        self.config.setdefault("dock", {})["pinnedOpen"] = bool(checked)
+        self.pin_open_btn.setText("📌" if not checked else "📍")
+        if checked:
+            self._autohide_timer.stop()
+        self._persist_config()
+
+    def _refresh_dock_buttons(self) -> None:
+        edge = self._is_edge_mode()
+        side = self._dock_side()
+        for b, sd in ((self.side_left_btn, "left"), (self.side_right_btn, "right")):
+            b.blockSignals(True)
+            b.setChecked(side == sd)
+            b.blockSignals(False)
+        self.side_group.setVisible(True)
+        self.pin_open_btn.setVisible(edge)
+        self.collapse_btn.setVisible(edge)
+        self.collapse_btn.setText("⟨" if side == "left" else "⟩")
+        self.mode_btn.setText("Float" if edge else "Edge")
+
+    def _toggle_dock_side(self) -> None:
+        self.set_dock_side("left" if self._dock_side() == "right" else "right")
+
+    def set_dock_side(self, side: str) -> None:
+        """Place the widget box on the left or right side of the screen (edge or floating)."""
+        side = "left" if str(side).lower() == "left" else "right"
+        dock = self.config.setdefault("dock", {})
+        dock["dockSide"] = side
+        self._refresh_dock_buttons()
+        if not self._is_edge_mode():
+            avail = self._screen_rect()
+            margin = 14
+            x = avail.left() + margin if side == "left" else avail.right() - self.width() + 1 - margin
+            y = max(avail.top(), min(self.y(), avail.bottom() - self.height() + 1))
+            self.move(x, y)
+            self.config["window"]["x"] = self.x()
+            self.config["window"]["y"] = self.y()
+            self.config["window"]["snap_corner"] = "top-left" if side == "left" else "top-right"
+            self._persist_config()
+            return
+        if self._is_edge_mode():
+            if self._collapsed:
+                target = self.collapsed_geometry()
+                self.setMinimumSize(target.size())
+                self.setMaximumSize(target.size())
+                self.setGeometry(target)
+                self.edge_handle.setGeometry(0, 0, target.width(), target.height())
+            else:
+                self._place_expanded(animated=True)
+        self._persist_config()
+
+    def _toggle_dock_mode(self) -> None:
+        dock = self.config.setdefault("dock", {})
+        dock["mode"] = "floating" if self._is_edge_mode() else "edge"
+        normalize_config(self.config, self.config)
+        self._collapsed = False
+        self._autohide_timer.stop()
+        self.setMinimumSize(1, 1)
+        self.setMaximumSize(16777215, 16777215)
+        self._show_handle_only(False)
+        self._layout_mode = None
+        self._apply_zone_layout()
+        self._chrome_mode = None
+        self._adapt_chrome_for_mode()
+        self._refresh_dock_buttons()
+        if self._is_edge_mode():
+            self._place_expanded(animated=False)
+        else:
+            win = self.config["window"]
+            cur = int(win.get("width", 360))
+            # Edge widths (<=420) or any narrow width fall back to the 980px floating default
+            w = cur if cur >= FLOAT_MIN_WIDTH else FLOAT_DEFAULT_WIDTH
+            w = min(1100, w)
+            win["width"] = w
+            h = max(420, int(win.get("height", 680)))
+            self.setMinimumWidth(FLOAT_MIN_WIDTH)
+            self.resize(w, h)
+            self._restore_floating_position()
+        self._persist_config()
+
+    def _restore_floating_position(self) -> None:
+        avail = self._screen_rect()
+        x = int(self.config["window"].get("x", 80))
+        y = int(self.config["window"].get("y", 60))
+        if not avail.intersects(QRect(x, y, self.width(), self.height())):
+            x, y = avail.left() + 14, avail.top() + 14
+        x = max(avail.left(), min(x, avail.right() - 100))
+        y = max(avail.top(), min(y, avail.bottom() - 60))
+        self.move(x, y)
+
+    # ---- heartbeat ----
+    def heartbeat_state(self) -> str:
+        return self._feed_state
+
+    def heartbeat_color(self) -> str:
+        return HEARTBEAT_COLORS.get(self._feed_state, "#D29922")
+
+    def _set_heartbeat(self, state: str) -> None:
+        self._feed_state = state
+        color = HEARTBEAT_COLORS.get(state, "#D29922")
+        self.heartbeat_dot.setStyleSheet(f"color: {color}; font-size: 14px; font-weight: 900;")
+        self.heartbeat_dot.setToolTip(f"Telemetry feed: {state.upper()}")
+        self.edge_handle.heartbeat = state
+        self.edge_handle.update()
+
+    @staticmethod
+    def _map_feed_status(status: str) -> str:
+        st = str(status).upper()
+        if st == "LIVE":
+            return "live"
+        if st in ("DELAYED", "RECONNECTING", "CACHED", "CONNECTING"):
+            return "delayed"
+        return "offline"
+
+    def flash_handle(self, direction: str, duration_ms: int = 2000) -> None:
+        """Briefly glow the collapsed edge handle green (pump) or red (dump)."""
+        self._flash_direction = "pump" if direction == "pump" else "dump"
+        self.edge_handle.flash = self._flash_direction
+        self.edge_handle.update()
+        self._flash_timer.start(int(duration_ms))
+
+    def _clear_handle_flash(self) -> None:
+        self._flash_direction = None
+        self.edge_handle.flash = None
+        self.edge_handle.update()
+
+
+    def _adapt_zone_density(self) -> None:
+        """Let the 4 zones shrink cleanly down to a 240px sidebar."""
+        edge = self._is_edge_mode()
+        for lbl, full, short in getattr(self, "_zone_titles", []):
+            lbl.setText(short if edge else full)
+            lbl.setMinimumWidth(20)
+        for badge in (self.fx_badge, self.fed_badge, self.bonds_badge, self.crypto_badge):
+            badge.setMinimumWidth(0)
+        for z in (self.zone1, self.zone2, self.zone3, self.zone4):
+            lay = z.layout()
+            m = 6 if edge else 10
+            lay.setContentsMargins(m, 8, m, 8)
+        for row in self._crypto_rows.values():
+            narrow = edge and self.width() < 300
+            row["sym"].setFixedWidth(40 if narrow else (46 if edge else 54))
+            row["chg"].setFixedWidth(70 if narrow else (80 if edge else 84))
+            row["chg"].setMinimumWidth(70 if narrow else (80 if edge else 84))
+            row["fund"].setFixedWidth(0 if narrow else (58 if edge else 62))
+            row["fund"].setVisible(not narrow)
+            row["price"].setMinimumWidth(20)
+        for t_lbl in getattr(self, "_prob_titles", []):
+            t_lbl.setFixedWidth(92)
+            t_lbl.setMinimumWidth(92)
+        self.fomc_cd_lbl.setMinimumWidth(30)
+        self.macro_banner.setMinimumWidth(0)
+        outer = self.layout()
+        om = 3 if edge else 6
+        outer.setContentsMargins(om, om, om, om)
+        rm = 5 if edge else 10
+        self.root_frame.layout().setContentsMargins(rm, 8, rm, 8)
+        for b in getattr(self, "_zone4_tools", []):
+            b.setMinimumWidth(0)
+        if getattr(self, "_zone4_tools", None):
+            coins_btn, cfg_btn, tp, td, log_btn = self._zone4_tools
+            coins_btn.setText("Coins ▾")
+            cfg_btn.setText("Alerts ⚙" if not edge else "⚙ Alerts")
+            tp.setText("Test ▲" if not edge else "▲")
+            td.setText("Test ▼" if not edge else "▼")
+            tp.setToolTip("Test Rapid Pump ascending double-chime")
+            td.setToolTip("Test Rapid Dump descending double-tone")
+
+
+    def _adapt_floating_header(self) -> None:
+        """Floating windows narrower than the full toolbar use the compact ⋯ menu instead."""
+        if not hasattr(self, "more_btn") or self._is_edge_mode():
+            return
+        compact = self.width() < 1040
+        for wdg in self._secondary_ctrls:
+            wdg.setVisible(not compact)
+        self.more_btn.setVisible(compact)
+        if compact:
+            self.title_lbl.setText("⚡ TELEMETRY")
+        else:
+            self.title_lbl.setText("⚡ FINANCIAL TELEMETRY")
+
+
+    def set_alert_volume(self, value: int) -> None:
+        v = int(max(0, min(100, int(value))))
+        self.config["alerts"]["volume"] = v
+        self.alert_engine.set_volume(v)
+        self._persist_config()
+
+    def set_price_target(self, coin: str, above: Optional[float], below: Optional[float]) -> None:
+        targets = self.config["alerts"].setdefault("price_targets", {})
+        coin = coin.upper()
+        entry: Dict[str, float] = {}
+        if above and above > 0:
+            entry["above"] = float(above)
+        if below and below > 0:
+            entry["below"] = float(below)
+        if entry:
+            targets[coin] = entry
+        else:
+            targets.pop(coin, None)
+        self.alert_engine.update_settings(self.config["alerts"])
+        self._persist_config()
+
+
+    # ======================= DES-6 polish: banner, footer, panel sizes =======================
+    def _is_narrow_sidebar(self) -> bool:
+        return self._is_edge_mode() or self.width() <= 460
+
+    def _refresh_macro_banner_text(self) -> None:
+        name = getattr(self, "_macro_event_name", None)
+        cd = getattr(self, "_macro_event_cd", "")
+        if not name:
+            return
+        if self.width() <= 460 and self._is_edge_mode():
+            short = name.split(" (")[0].strip()
+            cd_short = " ".join(cd.split()[:3])
+            self.macro_event_lbl.setText(f"Next: {short} · {cd_short}")
+        else:
+            self.macro_event_lbl.setText(f"Next Macro Event: {name} in {cd}")
+
+    def _adapt_macro_banner(self) -> None:
+        lay = getattr(self, "macro_banner_layout", None)
+        if lay is None:
+            return
+        narrow = self._is_edge_mode() and self.width() <= 460
+        direction = QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
+        if lay.direction() != direction:
+            lay.setDirection(direction)
+        self.macro_event_lbl.setWordWrap(False)
+        self.alert_pulse_lbl.setWordWrap(False)
+        if narrow:
+            self.macro_event_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            lay.setSpacing(4)
+        self._refresh_macro_banner_text()
+
+    def _panel_frames(self) -> Dict[str, QFrame]:
+        return {"currencies": self.zone1, "fed": self.zone2, "bonds": self.zone3, "crypto": self.zone4}
+
+    def set_panel_size(self, zone: str, width: Optional[int] = None, height: Optional[int] = None) -> None:
+        panels = self.config.setdefault("panel_sizes", {})
+        entry = panels.setdefault(zone, {"width": 0, "height": 0})
+        if width is not None:
+            entry["width"] = int(width)
+        if height is not None:
+            entry["height"] = int(height)
+        normalize_config(self.config, self.config)
+        self._apply_panel_sizes()
+        self._persist_config()
+
+    def reset_panel_sizes(self) -> None:
+        self.config["panel_sizes"] = {
+            z: {"width": 0, "height": 0} for z in ("currencies", "fed", "bonds", "crypto")
+        }
+        self._apply_panel_sizes()
+        self._persist_config()
+        dlg = getattr(self, "_settings_dialog", None)
+        if dlg is not None and hasattr(dlg, "sync_panel_controls"):
+            dlg.sync_panel_controls()
+
+    def _apply_panel_sizes(self) -> None:
+        if not hasattr(self, "zone1"):
+            return
+        panels = self.config.get("panel_sizes", {}) or {}
+        edge = self._is_edge_mode()
+        base_min_h = {"currencies": 150, "fed": 150, "bonds": 150, "crypto": 220}
+        for zone, frame in self._panel_frames().items():
+            entry = panels.get(zone) if isinstance(panels.get(zone), dict) else {}
+            w = int(entry.get("width", 0) or 0)
+            h = int(entry.get("height", 0) or 0)
+            if h > 0:
+                frame.setMinimumHeight(h)
+                frame.setMaximumHeight(h)
+            else:
+                frame.setMaximumHeight(16777215)
+                base = base_min_h[zone] if edge else 0
+                if zone == "currencies":
+                    # Always fit all FX rows (header + 5 rows) so nothing clips vertically
+                    lay = frame.layout()
+                    lay.activate()
+                    content = lay.totalMinimumSize().height()
+                    rows_h = 0
+                    n = self.fx_rows_layout.count()
+                    for i in range(n):
+                        rw = self.fx_rows_layout.itemAt(i).widget()
+                        if rw is not None:
+                            rows_h += max(rw.minimumHeight(), rw.minimumSizeHint().height(), rw.sizeHint().height())
+                    rows_h += max(0, n - 1) * self.fx_rows_layout.spacing()
+                    base = max(base, content, frame.minimumSizeHint().height(), rows_h + 64)
+                if edge and zone in ("fed", "bonds"):
+                    lay = frame.layout()
+                    lay.activate()
+                    base = max(base, lay.totalMinimumSize().height(), frame.minimumSizeHint().height())
+                    base = max(base, 195 if zone == "fed" else 270)
+                    if zone == "bonds":
+                        for bc in getattr(self, "_bond_cards", []):
+                            bc.setMinimumHeight(76)
+                frame.setMinimumHeight(base)
+            if w > 0:
+                if edge:
+                    # Never exceed the drawer: clamp to available content width
+                    avail = max(120, self.zones_scroll.viewport().width() - 2)
+                    cw = min(w, avail)
+                    frame.setMinimumWidth(0)
+                    frame.setMaximumWidth(cw)
+                else:
+                    frame.setMinimumWidth(w)
+                    frame.setMaximumWidth(w)
+            else:
+                frame.setMinimumWidth(0)
+                frame.setMaximumWidth(16777215)
 
     def _quit_app(self) -> None:
         if hasattr(self, "_hotkey_filter"):

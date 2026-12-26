@@ -1,16 +1,32 @@
 {
-  "version": 1,
+  "version": 2,
   "window": {
     "x": 80,
     "y": 60,
-    "width": 1060,
-    "height": 680,
+    "width": 360,
+    "height": 760,
     "opacity": 0.94,
     "always_on_top": true,
     "compact_strip": false,
     "ghost_mode": false,
     "snap_corner": "top-right",
     "profile": "Full 4-Zone"
+  },
+  "dock": {
+    "mode": "edge",
+    "dockSide": "right",
+    "handleWidth": 8,
+    "handleHeight": 140,
+    "autoHide": true,
+    "autoHideDelayMs": 600,
+    "slideDurationMs": 180,
+    "pinnedOpen": false
+  },
+  "typography": {
+    "fontFamily": "Segoe UI",
+    "fontSize": 11,
+    "fontWeight": 500,
+    "rowPadding": 5
   },
   "ui": {
     "tick_batch_ms": 150,
@@ -19,10 +35,35 @@
     "show_macro_banner": true
   },
   "crypto": {
-    "selected_coins": ["BTC", "ETH", "SOL", "XRP", "BNB"],
+    "selected_coins": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "XRP",
+      "BNB"
+    ],
+    "watchlistOrder": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "XRP",
+      "BNB"
+    ],
     "available_coins": [
-      "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE",
-      "ADA", "AVAX", "LINK", "SUI", "TON", "ARB", "OP", "LTC"
+      "BTC",
+      "ETH",
+      "SOL",
+      "XRP",
+      "BNB",
+      "DOGE",
+      "ADA",
+      "AVAX",
+      "LINK",
+      "SUI",
+      "TON",
+      "ARB",
+      "OP",
+      "LTC"
     ],
     "ws_reconnect_base_sec": 1.5,
     "ws_reconnect_max_sec": 30.0,
@@ -30,6 +71,7 @@
   },
   "alerts": {
     "muted": false,
+    "volume": 80,
     "default_threshold_pct": 1.5,
     "rolling_window_sec": 60,
     "cooldown_sec": 30,
@@ -41,7 +83,8 @@
     "per_coin_thresholds": {
       "BTC": 1.0,
       "ETH": 1.2
-    }
+    },
+    "price_targets": {}
   },
   "polling": {
     "fx_interval_sec": 30,
@@ -49,5 +92,23 @@
     "bonds_interval_sec": 120,
     "funding_interval_sec": 60,
     "http_timeout_sec": 8
+  },
+  "panel_sizes": {
+    "currencies": {
+      "width": 0,
+      "height": 0
+    },
+    "fed": {
+      "width": 0,
+      "height": 0
+    },
+    "bonds": {
+      "width": 0,
+      "height": 0
+    },
+    "crypto": {
+      "width": 0,
+      "height": 0
+    }
   }
 }

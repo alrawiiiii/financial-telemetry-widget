@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/alrawiiiii/financial-telemetry-widget/releases/latest/download/FinancialTelemetryWidget.exe">
-    <img src="https://img.shields.io/badge/⬇_Download_for_Windows_(.exe)-v1.0.0-2ea44f?style=for-the-badge&logo=windows" alt="Download Windows EXE" />
+    <img src="https://img.shields.io/badge/⬇_Download_for_Windows_(.exe)-v2.0.0-2ea44f?style=for-the-badge&logo=windows" alt="Download Windows EXE" />
   </a>
   <img src="https://img.shields.io/badge/Tests-13%2F13_Passed-3FB950?style=for-the-badge" alt="Tests Passed" />
   <img src="https://img.shields.io/badge/Platform-Windows_10%2F11-0078D6?style=for-the-badge" alt="Windows 10/11" />
@@ -26,8 +26,27 @@
 ## 🖥️ تصميم الواجهة الحقيقية (Live UI Preview)
 
 <p align="center">
-  <img src="docs/widget_preview.png" alt="Financial Telemetry Widget 4-Zone UI" width="95%" />
+  <img src="docs/widget_preview.png" alt="Financial Telemetry Widget v2.0 Edge-Dock sidebar" width="40%" />
+  <img src="docs/widget_preview_floating.png" alt="Financial Telemetry Widget v2.0 Floating 2x2 mode" width="95%" />
 </p>
+
+<p align="center"><em>Edge-Dock sidebar (left) · Floating 2x2 grid (right, opens at 980 px)</em></p>
+
+---
+
+## 🆕 What's new in v2.0
+
+- **Edge-Dock slide-out drawer:** the widget docks as a narrow sidebar on the left or right screen edge and collapses into a thin handle (6–16 px). Hover or click the handle, or press **`Alt+T`**, to slide it open; it auto-hides after the pointer leaves (delay configurable).
+- **◀ Left / Right ▶ placement row:** one click moves the widget box to the left or right side of the screen, in both Edge-Dock and Floating modes. **Float / Edge** switches modes; Floating keeps the classic 2x2 grid, Edge stacks the 4 zones vertically in a scroll area.
+- **📌 Pin Open:** pauses auto-hide during active trading (separate from Always-on-Top). Click again to resume.
+- **Telemetry heartbeat dot** on the handle and header: green = live, amber = reconnecting/delayed, red = offline. While collapsed, the handle flashes green (pump) or red (dump) for ~2 s when an alert fires.
+- **Manual coin order:** ▲ / ▼ buttons and drag-and-drop in Settings → Watchlist, saved to `crypto.watchlistOrder`.
+- **Size controls:** Width and Height sliders in Settings → Layout & Fonts, plus drag the inner edge / top / bottom edges (Edge-Dock) or any edge or corner (Floating) to resize. Sizes are saved.
+- **Individual panel sizes (4 boxes):** Settings → Layout & Fonts → **Panel Sizes (4 Boxes)** sets Width and Height for each zone (Currencies, Fed Rate, US Bonds, Crypto); **Reset Auto** returns every box to automatic sizing.
+- **Typography:** font family, size, weight, row padding, background opacity; numeric labels use monospace tabular styling.
+- **Sound:** volume slider 0–100 %, mute, and Test Sound ▲ Pump / ▼ Dump. Per-coin target price alerts (above → pump tone, below → dump tone) share the anti-spam cooldown.
+- **Backup:** Export Settings / Import Settings (`settings.json`).
+- Global hotkeys: **`Alt+T`** toggle dock, `Ctrl+Shift+M` mute, `Ctrl+Shift+G` ghost mode.
 
 ---
 
@@ -110,4 +129,4 @@ python main.py
 ---
 
 ## ✅ الجودة والاختبارات (QA Report)
-المشروع مفحوص بـ **13 اختبار آلي وحقيقي** يشمل فحص الـ WebSocket الحي، أخطاء 429 و5xx، JSON تالف، قطع الإنترنت، تلف `config.json`، سبام 500 تك، وتعدد الشاشات. التفاصيل الكاملة موجودة في [`QA_REPORT.md`](QA_REPORT.md) والدليل العربي المختصر في [`README_AR.md`](README_AR.md).
+المشروع مفحوص بـ **23 اختبار آلي وحقيقي** يشمل فحص الـ WebSocket الحي، أخطاء 429 و5xx، JSON تالف، قطع الإنترنت، تلف `config.json`، سبام 500 تك، وتعدد الشاشات. التفاصيل الكاملة موجودة في [`QA_REPORT.md`](QA_REPORT.md) والدليل العربي المختصر في [`README_AR.md`](README_AR.md).
