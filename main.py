@@ -36,6 +36,35 @@ def setup_logging(log_dir: Path) -> None:
     root.addHandler(handler)
 
 
+def apply_windows_dark_theme(app: QApplication) -> None:
+    """Force Fusion + a full dark palette so native Windows styles never paint white."""
+    from PySide6.QtGui import QColor, QPalette
+
+    app.setStyle("Fusion")
+    pal = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: "#0D1117",
+        QPalette.ColorRole.WindowText: "#E6EDF3",
+        QPalette.ColorRole.Base: "#161B22",
+        QPalette.ColorRole.AlternateBase: "#1C2128",
+        QPalette.ColorRole.ToolTipBase: "#161B22",
+        QPalette.ColorRole.ToolTipText: "#E6EDF3",
+        QPalette.ColorRole.Text: "#E6EDF3",
+        QPalette.ColorRole.Button: "#21262D",
+        QPalette.ColorRole.ButtonText: "#E6EDF3",
+        QPalette.ColorRole.BrightText: "#FFFFFF",
+        QPalette.ColorRole.Link: "#58A6FF",
+        QPalette.ColorRole.Highlight: "#1F6FEB",
+        QPalette.ColorRole.HighlightedText: "#FFFFFF",
+        QPalette.ColorRole.Mid: "#30363D",
+        QPalette.ColorRole.Dark: "#0D1117",
+    }
+    for role, hexcol in roles.items():
+        pal.setColor(role, QColor(hexcol))
+    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#8B949E"))
+    app.setPalette(pal)
+
+
 class BackgroundPoller:
     """Runs non-blocking periodic REST feeds on daemon threads."""
 
@@ -123,6 +152,7 @@ def main() -> int:
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
+    apply_windows_dark_theme(app)
     app.setQuitOnLastWindowClosed(False)
 
     http = ResilientHttpClient(timeout_sec=float(config["polling"].get("http_timeout_sec", 8)))

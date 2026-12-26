@@ -43,7 +43,7 @@
    - *Fix:* Added `pytest.ini` (`pythonpath = .`). All **13/13** tests pass via `venv/bin/pytest -v`.
 
 
-## v2.0.0 verification
+## v2.0.1 verification
 
 Implemented in 4 incremental steps (unified config → watchlist order + layout/typography → edge docking → audio volume + target alerts), running `venv/bin/pytest -v -k "not test_live_end_to_end"` after each step.
 

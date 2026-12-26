@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/alrawiiiii/financial-telemetry-widget/releases/latest/download/FinancialTelemetryWidget.exe">
-    <img src="https://img.shields.io/badge/⬇_Download_for_Windows_(.exe)-v2.0.0-2ea44f?style=for-the-badge&logo=windows" alt="Download Windows EXE" />
+    <img src="https://img.shields.io/badge/⬇_Download_for_Windows_(.exe)-v2.0.1-2ea44f?style=for-the-badge&logo=windows" alt="Download Windows EXE" />
   </a>
   <img src="https://img.shields.io/badge/Tests-13%2F13_Passed-3FB950?style=for-the-badge" alt="Tests Passed" />
   <img src="https://img.shields.io/badge/Platform-Windows_10%2F11-0078D6?style=for-the-badge" alt="Windows 10/11" />
