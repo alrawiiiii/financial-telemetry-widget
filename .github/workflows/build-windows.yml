@@ -52,8 +52,8 @@ jobs:
       - name: Publish GitHub Release (direct download link)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Financial Telemetry Widget v1.0.0 (Windows x64)
+          tag_name: v2.0.0
+          name: Financial Telemetry Widget v2.0.0 (Windows x64)
           make_latest: true
           body: |
             ### Direct Windows Download
