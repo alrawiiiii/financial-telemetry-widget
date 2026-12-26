@@ -13,8 +13,10 @@ from PySide6.QtCore import (
     QAbstractNativeEventFilter,
     QEvent,
     QPoint,
+    QPointF,
     QPropertyAnimation,
     QRect,
+    QRectF,
     QSize,
     Qt,
     QEasingCurve,
@@ -91,6 +93,18 @@ DIALOG_QSS = """
 QDialog, QTabWidget, QTabWidget::pane, QTabBar, QScrollArea, QScrollArea > QWidget > QWidget {
     background-color: #10151D;
     color: #E6EDF3;
+}
+QCheckBox { color: #E6EDF3; spacing: 8px; }
+QCheckBox::indicator {
+    width: 16px; height: 16px;
+    border-radius: 4px;
+    border: 1.5px solid #58A6FF;
+    background: #161B22;
+}
+QCheckBox::indicator:hover { border-color: #79C0FF; background: #1C2128; }
+QCheckBox::indicator:checked {
+    background: #1F6FEB;
+    border-color: #58A6FF;
 }
 QTabWidget::pane { border: 1px solid #30363D; border-radius: 6px; }
 QTabBar::tab {
@@ -201,10 +215,196 @@ QScrollBar::add-page, QScrollBar::sub-page {
 QScrollBar::corner {
     background: #0D131D;
 }
+QMenu {
+    background-color: #161B22;
+    color: #E6EDF3;
+    border: 1px solid #30363D;
+    padding: 4px;
+}
+QMenu::item { padding: 4px 18px; background: transparent; }
+QMenu::item:selected { background-color: #1F6FEB; color: #FFFFFF; }
+QMenu::separator { height: 1px; background: #30363D; margin: 3px 6px; }
+QPushButton::menu-indicator { image: none; width: 0px; }
+QToolTip { background-color: #161B22; color: #E6EDF3; border: 1px solid #30363D; }
+QCheckBox { background: transparent; color: #E6EDF3; }
+QTabWidget::pane { background-color: #10151D; border: 1px solid #30363D; }
+QSlider::groove:horizontal { height: 4px; background: #30363D; border-radius: 2px; }
+QSlider::handle:horizontal { background: #58A6FF; width: 12px; margin: -5px 0; border-radius: 6px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {
+    background: #21262D; border: none; width: 14px;
+}
+QComboBox QAbstractItemView { background-color: #161B22; color: #E6EDF3; selection-background-color: #1F6FEB; }
 QAbstractScrollArea::corner {
     background: #0D131D;
 }
 """
+
+
+ICON_BTN_QSS = (
+    "QPushButton { padding: 0px; margin: 0px; }"
+    "QPushButton::menu-indicator { image: none; width: 0px; subcontrol-position: right center; }"
+)
+MENU_BTN_QSS = "QPushButton::menu-indicator { image: none; width: 0px; }"
+
+
+def make_icon(name: str, color: str = "#E6EDF3", size: int = 14) -> QIcon:
+    """Crisp geometric vector icon drawn with QPainter (no font glyphs, Windows-safe)."""
+    scale = 2  # render at 2x for HiDPI crispness
+    px = size * scale
+    pm = QPixmap(px, px)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(scale, scale)
+    c = QColor(color)
+    pen = QPen(c, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    s = float(size)
+    m = s / 14.0  # unit scale (design grid is 14x14)
+
+    def P(x: float, y: float) -> "QPointF":
+        return QPointF(x * m, y * m)
+
+    def poly(points: List[tuple[float, float]], fill: bool = False) -> None:
+        path = QPainterPath()
+        path.moveTo(P(*points[0]))
+        for pt in points[1:]:
+            path.lineTo(P(*pt))
+        path.closeSubpath()
+        if fill:
+            p.setBrush(c)
+        p.drawPath(path)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+    if name == "settings":
+        import math
+        cx, cy = 7.0, 7.0
+        path = QPainterPath()
+        teeth = 8
+        for i in range(teeth * 2):
+            ang = math.pi * i / teeth
+            r = 6.2 if i % 2 == 0 else 4.6
+            # widen teeth
+            for da in (-0.18, 0.18) if i % 2 == 0 else (0.0,):
+                x = cx + r * math.cos(ang + da)
+                y = cy + r * math.sin(ang + da)
+                if path.elementCount() == 0:
+                    path.moveTo(P(x, y))
+                else:
+                    path.lineTo(P(x, y))
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawEllipse(P(cx, cy), 2.0 * m, 2.0 * m)
+    elif name == "pin":
+        path = QPainterPath()
+        path.moveTo(P(5.0, 1.8))
+        path.lineTo(P(9.0, 1.8))
+        path.lineTo(P(8.4, 5.6))
+        path.lineTo(P(10.6, 8.0))
+        path.lineTo(P(3.4, 8.0))
+        path.lineTo(P(5.6, 5.6))
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(P(7.0, 8.0), P(7.0, 12.4))
+    elif name == "pin_filled":
+        path = QPainterPath()
+        path.moveTo(P(5.0, 1.8))
+        path.lineTo(P(9.0, 1.8))
+        path.lineTo(P(8.4, 5.6))
+        path.lineTo(P(10.6, 8.0))
+        path.lineTo(P(3.4, 8.0))
+        path.lineTo(P(5.6, 5.6))
+        path.closeSubpath()
+        p.setBrush(c)
+        p.drawPath(path)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawLine(P(7.0, 8.0), P(7.0, 12.4))
+    elif name == "refresh":
+        rect = QRectF(2.4 * m, 2.4 * m, 9.2 * m, 9.2 * m)
+        p.drawArc(rect, 40 * 16, 280 * 16)
+        poly([(9.2, 1.4), (12.2, 3.6), (8.8, 5.0)], fill=True)
+    elif name == "minimize":
+        p.drawLine(P(2.5, 7.0), P(11.5, 7.0))
+    elif name == "close":
+        p.drawLine(P(3.2, 3.2), P(10.8, 10.8))
+        p.drawLine(P(10.8, 3.2), P(3.2, 10.8))
+    elif name == "collapse_left":
+        p.drawLine(P(8.8, 2.8), P(4.8, 7.0))
+        p.drawLine(P(4.8, 7.0), P(8.8, 11.2))
+    elif name == "collapse_right":
+        p.drawLine(P(5.2, 2.8), P(9.2, 7.0))
+        p.drawLine(P(9.2, 7.0), P(5.2, 11.2))
+    elif name == "up":
+        poly([(2.6, 9.6), (7.0, 4.2), (11.4, 9.6)], fill=True)
+    elif name == "down":
+        poly([(2.6, 4.4), (7.0, 9.8), (11.4, 4.4)], fill=True)
+    elif name in ("bell", "mute"):
+        path = QPainterPath()
+        path.moveTo(P(3.0, 10.0))
+        path.lineTo(P(4.4, 8.2))
+        path.lineTo(P(4.4, 6.0))
+        path.cubicTo(P(4.4, 3.2), P(9.6, 3.2), P(9.6, 6.0))
+        path.lineTo(P(9.6, 8.2))
+        path.lineTo(P(11.0, 10.0))
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(P(6.0, 11.8), P(8.0, 11.8))
+        if name == "mute":
+            p.setPen(QPen(QColor("#F85149"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(P(2.0, 2.0), P(12.0, 12.0))
+    elif name == "bolt":
+        poly([(7.8, 1.2), (3.2, 7.8), (6.6, 7.8), (5.8, 12.8), (10.8, 5.8), (7.4, 5.8)], fill=True)
+    elif name == "dock":
+        p.drawRoundedRect(QRectF(1.8 * m, 2.6 * m, 10.4 * m, 8.8 * m), 1.4 * m, 1.4 * m)
+        p.drawLine(P(9.2, 2.6), P(9.2, 11.4))
+    elif name == "more":
+        p.setBrush(c)
+        p.setPen(Qt.PenStyle.NoPen)
+        for x in (3.0, 7.0, 11.0):
+            p.drawEllipse(P(x, 7.0), 1.25 * m, 1.25 * m)
+    elif name == "grip":
+        p.setBrush(c)
+        p.setPen(Qt.PenStyle.NoPen)
+        for y in (4.0, 7.0, 10.0):
+            for x in (5.2, 8.8):
+                p.drawEllipse(P(x, y), 0.9 * m, 0.9 * m)
+    else:
+        p.drawEllipse(P(7.0, 7.0), 3.0 * m, 3.0 * m)
+    p.end()
+    pm.setDevicePixelRatio(scale)
+    return QIcon(pm)
+
+
+def style_icon_button(btn: QPushButton, name: str, color: str = "#E6EDF3", w: int = 30, h: int = 26) -> None:
+    """Compact icon-only button: no inherited padding, >=28x26, 14px vector icon."""
+    btn.setText("")
+    btn.setIcon(make_icon(name, color))
+    btn.setIconSize(QSize(14, 14))
+    btn.setFixedSize(max(28, w), max(26, h))
+    btn.setStyleSheet(ICON_BTN_QSS)
+    btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+
+class HeartbeatDot(QWidget):
+    """Painted status dot (no Unicode glyph)."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._color = QColor("#D29922")
+        self.setFixedSize(14, 14)
+
+    def set_color(self, color: str) -> None:
+        self._color = QColor(color)
+        self.update()
+
+    def paintEvent(self, _event: Any) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self._color)
+        p.drawEllipse(3, 3, 8, 8)
+        p.end()
 
 
 def make_app_icon() -> QIcon:
@@ -252,7 +452,7 @@ class StatusBadge(QLabel):
     def set_status(self, status: str, tooltip: str = "") -> None:
         st = status.upper()
         bg, fg = self.COLORS.get(st, ("#1F2A3A", "#8B949E"))
-        self.setText(f"● {st}")
+        self.setText(st)
         self.setStyleSheet(
             f"background-color: {bg}; color: {fg}; border: 1px solid {fg}; "
             f"border-radius: 9px; padding: 0px 7px; font-size: 10px; font-weight: 700;"
@@ -561,7 +761,7 @@ def ordered_watchlist(config: Dict[str, Any]) -> List[str]:
 
 
 class _CoinOrderRow(QWidget):
-    """One watchlist entry inside the Settings order list with ▲ / ▼ buttons."""
+    """One watchlist entry inside the Settings order list with Up / Down buttons."""
 
     def __init__(self, coin: str, on_move: Callable[[str, int], None]) -> None:
         super().__init__()
@@ -569,14 +769,14 @@ class _CoinOrderRow(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 1, 4, 1)
         lay.setSpacing(4)
-        lbl = QLabel(f"⠿  {coin}")
+        lbl = QLabel(coin)
         lbl.setStyleSheet("font-weight: 700; background: transparent;")
         lay.addWidget(lbl)
         lay.addStretch()
-        self.up_btn = QPushButton("▲")
-        self.down_btn = QPushButton("▼")
-        for b, delta, tip in ((self.up_btn, -1, "Move up"), (self.down_btn, 1, "Move down")):
-            b.setFixedSize(26, 22)
+        self.up_btn = QPushButton()
+        self.down_btn = QPushButton()
+        for b, delta, tip, ic in ((self.up_btn, -1, "Move up", "up"), (self.down_btn, 1, "Move down", "down")):
+            style_icon_button(b, ic, w=28, h=26)
             b.setToolTip(tip)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(lambda _c=False, d=delta: on_move(coin, d))
@@ -657,7 +857,7 @@ class SettingsDialog(QDialog):
     def _build_watchlist_tab(self) -> None:
         tab = QWidget()
         v = QVBoxLayout(tab)
-        hint = QLabel("Drag & drop rows or use ▲ / ▼ to reorder. Saved instantly.")
+        hint = QLabel("Drag & drop rows or use the Up / Down buttons to reorder. Saved instantly.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #8B949E; font-size: 11px;")
         v.addWidget(hint)
@@ -665,7 +865,7 @@ class SettingsDialog(QDialog):
         self.order_list.setStyleSheet("QListWidget { background: #0D1117; border: 1px solid #30363D; }")
         self.order_list.order_changed.connect(self._on_rows_moved)
         v.addWidget(self.order_list, 1)
-        coins_btn = QPushButton("Add / Remove Coins ▾")
+        coins_btn = QPushButton("Add / Remove Coins")
         coins_btn.clicked.connect(self._edit_coins)
         v.addWidget(coins_btn)
         self.tabs.addTab(tab, "Watchlist")
@@ -747,8 +947,12 @@ class SettingsDialog(QDialog):
         head.setStyleSheet("font-weight: 800; color: #D4AF37; letter-spacing: 0.5px;")
         g.addWidget(head, 0, 0, 1, 3)
         prow = QHBoxLayout()
-        self.place_left_btn = QPushButton("◀ Left Side")
-        self.place_right_btn = QPushButton("Right Side ▶")
+        self.place_left_btn = QPushButton("Left Side")
+        self.place_left_btn.setIcon(make_icon("collapse_left"))
+        self.place_left_btn.setIconSize(QSize(14, 14))
+        self.place_right_btn = QPushButton("Right Side")
+        self.place_right_btn.setIcon(make_icon("collapse_right"))
+        self.place_right_btn.setIconSize(QSize(14, 14))
         for b, sd in ((self.place_left_btn, "left"), (self.place_right_btn, "right")):
             b.setCheckable(True)
             b.setMinimumHeight(30)
@@ -825,8 +1029,8 @@ class SettingsDialog(QDialog):
             hs.setSpecialValueText("Auto")
             hs.setSuffix(" px")
             hs.setValue(int(entry.get("height", 0) or 0))
-            ws.setToolTip("0 = Auto (fill). Otherwise 180–700 px.")
-            hs.setToolTip("0 = Auto. Otherwise 120–600 px.")
+            ws.setToolTip("0 = Auto (fill). Otherwise 180-700 px.")
+            hs.setToolTip("0 = Auto. Otherwise 120-600 px.")
             ws.valueChanged.connect(lambda v, z=zone: self._on_panel_spin(z, width=v))
             hs.valueChanged.connect(lambda v, z=zone: self._on_panel_spin(z, height=v))
             ws.editingFinished.connect(lambda z=zone, sp=ws: self._snap_panel_spin(z, sp, "width"))
@@ -839,7 +1043,7 @@ class SettingsDialog(QDialog):
         self.reset_panels_btn.setToolTip("Reset all 4 panel boxes to automatic size")
         self.reset_panels_btn.clicked.connect(self.widget.reset_panel_sizes)
         g.addWidget(self.reset_panels_btn, 12, 0, 1, 3)
-        phint = QLabel("0 = Auto. Width 180–700 px · Height 120–600 px. In the Edge sidebar a custom width is capped to the drawer width.")
+        phint = QLabel("0 = Auto. Width 180-700 px | Height 120-600 px. In the Edge sidebar a custom width is capped to the drawer width.")
         phint.setWordWrap(True)
         phint.setStyleSheet("color: #8B949E; font-size: 10px;")
         g.addWidget(phint, 13, 0, 1, 3)
@@ -880,11 +1084,11 @@ class SettingsDialog(QDialog):
         self.width_val_lbl.setText(f"{self.width_slider.value()}px")
         self.place_left_btn.setChecked(side == "left")
         self.place_right_btn.setChecked(side == "right")
-        self.place_mode_btn.setText("Mode: Edge-Dock → Float" if edge else "Mode: Floating → Edge")
+        self.place_mode_btn.setText("Mode: Edge-Dock to Float" if edge else "Mode: Floating to Edge")
         self.size_hint_lbl.setText(
             ("Edge-Dock: drag the inner edge to resize width, top/bottom edge or corners to resize height. "
              if edge else "Floating: drag any edge or corner (or the bottom-right grip) to resize; drag the body to move. ")
-            + f"Width {self.width_slider.minimum()}–{self.width_slider.maximum()}px."
+            + f"Width {self.width_slider.minimum()}-{self.width_slider.maximum()}px."
         )
 
     def _on_bg_opacity(self, v: int) -> None:
@@ -915,8 +1119,12 @@ class SettingsDialog(QDialog):
         self.mute_check.toggled.connect(self._on_mute_check)
         v.addWidget(self.mute_check)
         trow = QHBoxLayout()
-        self.test_pump_btn = QPushButton("Test Sound ▲ Pump")
-        self.test_dump_btn = QPushButton("Test Sound ▼ Dump")
+        self.test_pump_btn = QPushButton("Test Sound: Pump")
+        self.test_pump_btn.setIcon(make_icon("up", "#3FB950"))
+        self.test_pump_btn.setIconSize(QSize(14, 14))
+        self.test_dump_btn = QPushButton("Test Sound: Dump")
+        self.test_dump_btn.setIcon(make_icon("down", "#F85149"))
+        self.test_dump_btn.setIconSize(QSize(14, 14))
         self.test_pump_btn.clicked.connect(lambda: self.widget._test_alert_sound("pump"))
         self.test_dump_btn.clicked.connect(lambda: self.widget._test_alert_sound("dump"))
         trow.addWidget(self.test_pump_btn)
@@ -932,6 +1140,9 @@ class SettingsDialog(QDialog):
         tgrid.addWidget(QLabel("Below (dump)"), 0, 2)
         self.target_coin_combo = QComboBox()
         self.target_coin_combo.setEditable(True)
+        self.target_coin_combo.setMinimumWidth(64)
+        self.target_coin_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.target_coin_combo.setMinimumContentsLength(4)
         coins = list(dict.fromkeys(ordered_watchlist(self.widget.config) + list(self.widget.config["crypto"].get("available_coins", []))))
         self.target_coin_combo.addItems(coins)
         self.target_above = QDoubleSpinBox()
@@ -940,6 +1151,7 @@ class SettingsDialog(QDialog):
             sp.setRange(0.0, 1_000_000_000.0)
             sp.setDecimals(4)
             sp.setSpecialValueText("off")
+            sp.setMinimumWidth(90)
         self.target_coin_combo.currentTextChanged.connect(lambda _t: self._load_target())
         tgrid.addWidget(self.target_coin_combo, 1, 0)
         tgrid.addWidget(self.target_above, 1, 1)
@@ -960,7 +1172,9 @@ class SettingsDialog(QDialog):
         self._load_target()
         self._refresh_targets_label()
 
-        btn = QPushButton("Rapid-Move Sensitivity, Cooldown & Quiet Hours ⚙")
+        btn = QPushButton("Sensitivity, Cooldown && Quiet Hours")
+        btn.setIcon(make_icon("settings"))
+        btn.setIconSize(QSize(14, 14))
         btn.clicked.connect(self.widget._open_alert_settings)
         v.addWidget(btn)
         v.addStretch()
@@ -1019,11 +1233,11 @@ class SettingsDialog(QDialog):
         for coin, t in targets.items():
             bits = []
             if t.get("above"):
-                bits.append(f"▲>{t['above']:g}")
+                bits.append(f"above {t['above']:g}")
             if t.get("below"):
-                bits.append(f"▼<{t['below']:g}")
+                bits.append(f"below {t['below']:g}")
             parts.append(f"{coin} " + " ".join(bits))
-        self.targets_lbl.setText("Active: " + "  •  ".join(parts))
+        self.targets_lbl.setText("Active: " + "  |  ".join(parts))
 
     # ---- Backup ----
     def _build_backup_tab(self) -> None:
@@ -1032,8 +1246,8 @@ class SettingsDialog(QDialog):
         info = QLabel("Export / import all preferences (order, sound, dimensions, fonts, docking).")
         info.setWordWrap(True)
         v.addWidget(info)
-        self.export_btn = QPushButton("Export Settings…")
-        self.import_btn = QPushButton("Import Settings…")
+        self.export_btn = QPushButton("Export Settings...")
+        self.import_btn = QPushButton("Import Settings...")
         self.export_btn.clicked.connect(self._export)
         self.import_btn.clicked.connect(self._import)
         v.addWidget(self.export_btn)
@@ -1093,7 +1307,7 @@ class EdgeHandle(QWidget):
         self.side = "right"
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Hover or click to open  •  Alt+T")
+        self.setToolTip("Hover or click to open  |  Alt+T")
 
     def enterEvent(self, event: Any) -> None:
         self.hover_entered.emit()
@@ -1248,7 +1462,7 @@ class TelemetryWidget(QWidget):
         top_bar.setSpacing(6)
         self.top_bar = top_bar
 
-        title = QLabel("⚡ FINANCIAL TELEMETRY")
+        title = QLabel("FINANCIAL TELEMETRY")
         self.title_lbl = title
         title.setStyleSheet("font-size: 13px; font-weight: 800; color: #D4AF37; letter-spacing: 0.6px;")
         top_bar.addWidget(title)
@@ -1315,6 +1529,7 @@ class TelemetryWidget(QWidget):
 
         # Snap-to-corner button
         snap_btn = QPushButton("Snap")
+        snap_btn.setStyleSheet(MENU_BTN_QSS)
         snap_btn.setToolTip("Snap widget to screen corner")
         snap_menu = QMenu(self)
         for label, corner in [
@@ -1329,8 +1544,7 @@ class TelemetryWidget(QWidget):
         top_bar.addWidget(snap_btn)
 
         # Edge-dock controls
-        self.heartbeat_dot = QLabel("●")
-        self.heartbeat_dot.setFixedWidth(14)
+        self.heartbeat_dot = HeartbeatDot()
         self.heartbeat_dot.setToolTip("Telemetry heartbeat")
         top_bar.addWidget(self.heartbeat_dot)
 
@@ -1339,8 +1553,12 @@ class TelemetryWidget(QWidget):
         sg = QHBoxLayout(self.side_group)
         sg.setContentsMargins(0, 0, 0, 0)
         sg.setSpacing(2)
-        self.side_left_btn = QPushButton("◀ Left")
-        self.side_right_btn = QPushButton("Right ▶")
+        self.side_left_btn = QPushButton("Left")
+        self.side_left_btn.setIcon(make_icon("collapse_left"))
+        self.side_left_btn.setIconSize(QSize(14, 14))
+        self.side_right_btn = QPushButton("Right")
+        self.side_right_btn.setIcon(make_icon("collapse_right"))
+        self.side_right_btn.setIconSize(QSize(14, 14))
         for b, sd in ((self.side_left_btn, "left"), (self.side_right_btn, "right")):
             b.setCheckable(True)
             b.setStyleSheet("padding: 3px 7px; font-weight: 700;")
@@ -1356,28 +1574,28 @@ class TelemetryWidget(QWidget):
         self.mode_btn.clicked.connect(self._toggle_dock_mode)
         top_bar.addWidget(self.mode_btn)
 
-        self.pin_open_btn = QPushButton("📌")
+        self.pin_open_btn = QPushButton()
         self.pin_open_btn.setCheckable(True)
-        self.pin_open_btn.setFixedWidth(28)
+        style_icon_button(self.pin_open_btn, "pin")
         self.pin_open_btn.setToolTip("Pin Open: pause auto-hide while trading (not Always-on-Top)")
         self.pin_open_btn.toggled.connect(self._toggle_pin_open)
         top_bar.addWidget(self.pin_open_btn)
 
-        self.collapse_btn = QPushButton("⟩")
-        self.collapse_btn.setFixedWidth(24)
+        self.collapse_btn = QPushButton()
+        style_icon_button(self.collapse_btn, "collapse_right")
         self.collapse_btn.setToolTip("Collapse to edge handle (Alt+T)")
         self.collapse_btn.clicked.connect(lambda: self.collapse_drawer(animated=True))
         top_bar.addWidget(self.collapse_btn)
 
         # v2 Settings (order, layout, fonts, sound, backup)
-        self.settings_btn = QPushButton("⚙")
-        self.settings_btn.setFixedWidth(28)
+        self.settings_btn = QPushButton()
+        style_icon_button(self.settings_btn, "settings")
         self.settings_btn.setToolTip("Settings: watchlist order, size, fonts, sound, backup")
         self.settings_btn.clicked.connect(self._open_settings)
         top_bar.addWidget(self.settings_btn)
 
-        self.more_btn = QPushButton("⋯")
-        self.more_btn.setFixedWidth(28)
+        self.more_btn = QPushButton()
+        style_icon_button(self.more_btn, "more")
         self.more_btn.setToolTip("More controls: profile, pin, strip, ghost, mute, snap")
         self.more_menu = QMenu(self)
         self.more_btn.setMenu(self.more_menu)
@@ -1385,20 +1603,23 @@ class TelemetryWidget(QWidget):
         top_bar.addWidget(self.more_btn)
 
         # Refresh / Minimize / Close
-        ref_btn = QPushButton("↻")
-        ref_btn.setFixedWidth(28)
+        ref_btn = QPushButton()
+        style_icon_button(ref_btn, "refresh")
+        self.refresh_btn = ref_btn
         ref_btn.setToolTip("Refresh feeds now")
         ref_btn.clicked.connect(lambda: self.on_manual_refresh() if self.on_manual_refresh else None)
         top_bar.addWidget(ref_btn)
 
-        min_btn = QPushButton("—")
-        min_btn.setFixedWidth(26)
+        min_btn = QPushButton()
+        style_icon_button(min_btn, "minimize")
+        self.min_btn = min_btn
         min_btn.setToolTip("Hide to System Tray")
         min_btn.clicked.connect(self.hide)
         top_bar.addWidget(min_btn)
 
-        close_btn = QPushButton("✕")
-        close_btn.setFixedWidth(26)
+        close_btn = QPushButton()
+        style_icon_button(close_btn, "close")
+        self.close_btn = close_btn
         close_btn.clicked.connect(self._quit_app)
         top_bar.addWidget(close_btn)
 
@@ -1484,7 +1705,7 @@ class TelemetryWidget(QWidget):
         # Bottom resize grip row
         grip_row = QHBoxLayout()
         grip_row.setContentsMargins(2, 0, 0, 0)
-        self.footer_lbl = QLabel("Ctrl+Shift+M: Panic Mute  •  Ctrl+Shift+G: Ghost Click-Through")
+        self.footer_lbl = QLabel("Ctrl+Shift+M: Panic Mute  |  Ctrl+Shift+G: Ghost Click-Through")
         self.footer_lbl.setWordWrap(False)
         self.footer_lbl.setMinimumWidth(20)
         self.footer_lbl.setStyleSheet("color: #6E7681; font-size: 10px;")
@@ -1548,7 +1769,7 @@ class TelemetryWidget(QWidget):
         lay.addLayout(hdr)
 
         rate_row = QHBoxLayout()
-        self.fed_range_lbl = QLabel("--% – --%")
+        self.fed_range_lbl = QLabel("--% - --%")
         self.fed_range_lbl.setStyleSheet("font-size: 20px; font-weight: 800; color: #F0F6FC;")
         rate_row.addWidget(self.fed_range_lbl)
         rate_row.addStretch()
@@ -1646,7 +1867,7 @@ class TelemetryWidget(QWidget):
         )
         sp_lay = QHBoxLayout(self.spread_frame)
         sp_lay.setContentsMargins(8, 5, 8, 5)
-        sp_title = QLabel("2Y–10Y Spread:")
+        sp_title = QLabel("2Y-10Y Spread:")
         sp_title.setMinimumWidth(20)
         sp_title.setStyleSheet("font-weight: 700; color: #C9D1D9;")
         self.spread_val_lbl = QLabel("-- bps")
@@ -1682,15 +1903,21 @@ class TelemetryWidget(QWidget):
         # Toolbar for Zone 4
         tools = QHBoxLayout()
         tools.setSpacing(4)
-        coins_btn = QPushButton("Coins ▾")
+        coins_btn = QPushButton("Coins")
         self._coins_btn = coins_btn
         coins_btn.clicked.connect(self._open_coin_selector)
-        cfg_btn = QPushButton("Alerts ⚙")
+        cfg_btn = QPushButton("Alerts")
+        cfg_btn.setIcon(make_icon("settings"))
+        cfg_btn.setIconSize(QSize(14, 14))
         cfg_btn.clicked.connect(self._open_alert_settings)
-        test_pump_btn = QPushButton("Test ▲")
+        test_pump_btn = QPushButton("Test")
+        test_pump_btn.setIcon(make_icon("up", "#3FB950"))
+        test_pump_btn.setIconSize(QSize(12, 12))
         test_pump_btn.setToolTip("Test Rapid Pump ascending double-chime")
         test_pump_btn.clicked.connect(lambda: self._test_alert_sound("pump"))
-        test_dump_btn = QPushButton("Test ▼")
+        test_dump_btn = QPushButton("Test")
+        test_dump_btn.setIcon(make_icon("down", "#F85149"))
+        test_dump_btn.setIconSize(QSize(12, 12))
         test_dump_btn.setToolTip("Test Rapid Dump descending double-tone")
         test_dump_btn.clicked.connect(lambda: self._test_alert_sound("dump"))
         self.log_btn = QPushButton("Log (0)")
@@ -1842,9 +2069,9 @@ class TelemetryWidget(QWidget):
             price.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             price.setStyleSheet("font-weight: 700; color: #F0F6FC;")
             pos = q.change_pct_24h >= 0
-            arrow = "▲" if pos else "▼"
+            arrow = "+" if pos else "-"
             color = "#3FB950" if pos else "#F85149"
-            chg = QLabel(f"{arrow} {q.change_pct_24h:+.2f}%")
+            chg = QLabel(f"{q.change_pct_24h:+.2f}%")
             chg.setFixedWidth(74)
             chg.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             chg.setStyleSheet(f"color: {color}; font-weight: 700;")
@@ -1869,8 +2096,8 @@ class TelemetryWidget(QWidget):
         snap: Optional[FedRateSnapshot] = payload.data
         if not snap:
             return
-        self.fed_range_lbl.setText(f"{snap.lower_bound:.2f}% – {snap.upper_bound:.2f}%")
-        imp_txt = f"  •  Implied: {snap.implied_rate:.2f}%" if snap.implied_rate is not None else ""
+        self.fed_range_lbl.setText(f"{snap.lower_bound:.2f}% - {snap.upper_bound:.2f}%")
+        imp_txt = f"  |  Implied: {snap.implied_rate:.2f}%" if snap.implied_rate is not None else ""
         self.fed_source_lbl.setText(f"{snap.source_note}{imp_txt}")
         try:
             self._next_fomc_utc = datetime.fromisoformat(snap.next_fomc_iso)
@@ -1893,8 +2120,8 @@ class TelemetryWidget(QWidget):
                 val_lbl, bps_lbl = self.bond_labels[bq.tenor]
                 val_lbl.setText(f"{bq.yield_pct:.3f}%")
                 color = "#F85149" if bq.change_bps > 0 else ("#3FB950" if bq.change_bps < 0 else "#8B949E")
-                arrow = "▲" if bq.change_bps > 0 else ("▼" if bq.change_bps < 0 else "•")
-                bps_lbl.setText(f"{arrow} {bq.change_bps:+.1f} bps")
+                arrow = "+" if bq.change_bps > 0 else ("-" if bq.change_bps < 0 else "=")
+                bps_lbl.setText(f"{bq.change_bps:+.1f} bps")
                 bps_lbl.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {color};")
                 if bq.tenor == "10Y":
                     self._last_10y_str = f"10Y {bq.yield_pct:.2f}%"
@@ -1959,8 +2186,8 @@ class TelemetryWidget(QWidget):
                 row["price"].setStyleSheet("font-weight: 700; font-size: 13px; color: #E6EDF3;")
 
             c_color = "#3FB950" if tick.change_pct_24h >= 0 else "#F85149"
-            arrow = "▲" if tick.change_pct_24h >= 0 else "▼"
-            row["chg"].setText(f"{arrow} {tick.change_pct_24h:+.2f}%")
+            arrow = "+" if tick.change_pct_24h >= 0 else "-"
+            row["chg"].setText(f"{tick.change_pct_24h:+.2f}%")
             row["chg"].setStyleSheet(f"font-weight: 700; color: {c_color};")
 
             if coin == "BTC":
@@ -1974,7 +2201,7 @@ class TelemetryWidget(QWidget):
         is_pump = event.direction == "pump"
         color = "#3FB950" if is_pump else "#F85149"
         bg = "rgba(20, 60, 36, 230)" if is_pump else "rgba(75, 22, 26, 230)"
-        icon = "▲ PUMP" if is_pump else "▼ DUMP"
+        icon = "PUMP" if is_pump else "DUMP"
         line = f"[{event.time_str}] {event.coin} {icon} {event.pct_change:+.2f}% (${event.to_price:,.2f})"
         self.alert_drawer.insertItem(0, line)
         while self.alert_drawer.count() > 50:
@@ -1982,7 +2209,7 @@ class TelemetryWidget(QWidget):
         self.log_btn.setText(f"Log ({self.alert_drawer.count()})")
 
         # Visual pulse in macro banner + coin row
-        self.alert_pulse_lbl.setText(f"🔔 {event.coin} {icon} {event.pct_change:+.2f}%")
+        self.alert_pulse_lbl.setText(f"{event.coin} {icon} {event.pct_change:+.2f}%")
         self.alert_pulse_lbl.setStyleSheet(
             f"background: {bg}; color: {color}; padding: 2px 8px; border-radius: 6px; font-weight: 800;"
         )
@@ -2499,10 +2726,10 @@ class TelemetryWidget(QWidget):
             self.top_bar.removeWidget(wdg)
             self.ctrl_row2.removeWidget(wdg)
         if mode == "edge":
-            # Secondary controls stay reachable through the ⋯ menu (kept hidden here)
+            # Secondary controls stay reachable through the More menu (kept hidden here)
             for wdg in self._secondary_ctrls:
                 wdg.hide()
-            self.title_lbl.setText("⚡ TELEMETRY")
+            self.title_lbl.setText("TELEMETRY")
             self.profile_combo.setMaximumWidth(118)
         else:
             # reinsert before settings button
@@ -2510,7 +2737,7 @@ class TelemetryWidget(QWidget):
             for off, wdg in enumerate(self._secondary_ctrls):
                 self.top_bar.insertWidget(idx + off, wdg)
                 wdg.show()
-            self.title_lbl.setText("⚡ FINANCIAL TELEMETRY")
+            self.title_lbl.setText("FINANCIAL TELEMETRY")
             self.profile_combo.setMaximumWidth(16777215)
         # Edge sidebar: dock controls live on the second row so the header never overlaps
         dock_ctrls = [self.heartbeat_dot, self.mode_btn, self.pin_open_btn, self.collapse_btn]
@@ -2531,7 +2758,7 @@ class TelemetryWidget(QWidget):
         for b in getattr(self, "_zone4_tools", []):
             b.setStyleSheet("padding: 3px 4px; font-size: 10px;" if mode == "edge" else "")
         if hasattr(self, "footer_lbl"):
-            self.footer_lbl.setText("Alt+T Dock · Ctrl+Shift+M Mute · Ctrl+Shift+G Ghost")
+            self.footer_lbl.setText("Alt+T Dock | Ctrl+Shift+M Mute | Ctrl+Shift+G Ghost")
             self.footer_lbl.setStyleSheet(
                 "color: #6E7681; font-size: 9px;" if mode == "edge" else "color: #6E7681; font-size: 10px;"
             )
@@ -2564,7 +2791,7 @@ class TelemetryWidget(QWidget):
             ("Bottom-Left", "bottom-left"), ("Bottom-Right", "bottom-right"),
         ]:
             snap.addAction(label, lambda _c=False, cr=corner: self.snap_to_corner(cr))
-        m.addAction("Settings…", self._open_settings)
+        m.addAction("Settings...", self._open_settings)
 
 
     # ======================= v2.0: edge docking, heartbeat, Alt+T =======================
@@ -2740,7 +2967,7 @@ class TelemetryWidget(QWidget):
 
     def _toggle_pin_open(self, checked: bool) -> None:
         self.config.setdefault("dock", {})["pinnedOpen"] = bool(checked)
-        self.pin_open_btn.setText("📌" if not checked else "📍")
+        self.pin_open_btn.setIcon(make_icon("pin_filled", "#58A6FF") if checked else make_icon("pin"))
         if checked:
             self._autohide_timer.stop()
         self._persist_config()
@@ -2755,7 +2982,7 @@ class TelemetryWidget(QWidget):
         self.side_group.setVisible(True)
         self.pin_open_btn.setVisible(edge)
         self.collapse_btn.setVisible(edge)
-        self.collapse_btn.setText("⟨" if side == "left" else "⟩")
+        self.collapse_btn.setIcon(make_icon("collapse_left" if side == "left" else "collapse_right"))
         self.mode_btn.setText("Float" if edge else "Edge")
 
     def _toggle_dock_side(self) -> None:
@@ -2838,7 +3065,7 @@ class TelemetryWidget(QWidget):
     def _set_heartbeat(self, state: str) -> None:
         self._feed_state = state
         color = HEARTBEAT_COLORS.get(state, "#D29922")
-        self.heartbeat_dot.setStyleSheet(f"color: {color}; font-size: 14px; font-weight: 900;")
+        self.heartbeat_dot.set_color(color)
         self.heartbeat_dot.setToolTip(f"Telemetry feed: {state.upper()}")
         self.edge_handle.heartbeat = state
         self.edge_handle.update()
@@ -2899,16 +3126,16 @@ class TelemetryWidget(QWidget):
             b.setMinimumWidth(0)
         if getattr(self, "_zone4_tools", None):
             coins_btn, cfg_btn, tp, td, log_btn = self._zone4_tools
-            coins_btn.setText("Coins ▾")
-            cfg_btn.setText("Alerts ⚙" if not edge else "⚙ Alerts")
-            tp.setText("Test ▲" if not edge else "▲")
-            td.setText("Test ▼" if not edge else "▼")
+            coins_btn.setText("Coins")
+            cfg_btn.setText("Alerts")
+            tp.setText("Test")
+            td.setText("Test")
             tp.setToolTip("Test Rapid Pump ascending double-chime")
             td.setToolTip("Test Rapid Dump descending double-tone")
 
 
     def _adapt_floating_header(self) -> None:
-        """Floating windows narrower than the full toolbar use the compact ⋯ menu instead."""
+        """Floating windows narrower than the full toolbar use the compact More menu instead."""
         if not hasattr(self, "more_btn") or self._is_edge_mode():
             return
         compact = self.width() < 1040
@@ -2916,9 +3143,9 @@ class TelemetryWidget(QWidget):
             wdg.setVisible(not compact)
         self.more_btn.setVisible(compact)
         if compact:
-            self.title_lbl.setText("⚡ TELEMETRY")
+            self.title_lbl.setText("TELEMETRY")
         else:
-            self.title_lbl.setText("⚡ FINANCIAL TELEMETRY")
+            self.title_lbl.setText("FINANCIAL TELEMETRY")
 
 
     def set_alert_volume(self, value: int) -> None:
@@ -2955,7 +3182,7 @@ class TelemetryWidget(QWidget):
         if self.width() <= 460 and self._is_edge_mode():
             short = name.split(" (")[0].strip()
             cd_short = " ".join(cd.split()[:3])
-            self.macro_event_lbl.setText(f"Next: {short} · {cd_short}")
+            self.macro_event_lbl.setText(f"Next: {short} | {cd_short}")
         else:
             self.macro_event_lbl.setText(f"Next Macro Event: {name} in {cd}")
 
