@@ -11,9 +11,11 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 from alert_engine import RapidMoveAlertEngine, load_config_safe
+from btc_history import BtcHistoryFetcher, BtcHistoryWorker
 from data_feeds import CryptoStreamWorker, DataFeedManager, ResilientHttpClient
 from ui_widget import TelemetryWidget
 
@@ -22,6 +24,25 @@ def resolve_app_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
+
+
+def apply_fusion_dark_theme(app: QApplication) -> None:
+    """Force Qt Fusion style with a dark palette so Windows 11 never draws white native chrome."""
+    app.setStyle("Fusion")
+    pal = QPalette()
+    pal.setColor(QPalette.ColorRole.Window, QColor("#0B0F15"))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor("#E6EDF3"))
+    pal.setColor(QPalette.ColorRole.Base, QColor("#11161F"))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#161D28"))
+    pal.setColor(QPalette.ColorRole.ToolTipBase, QColor("#161D28"))
+    pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#E6EDF3"))
+    pal.setColor(QPalette.ColorRole.Text, QColor("#E6EDF3"))
+    pal.setColor(QPalette.ColorRole.Button, QColor("#1B2230"))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor("#E6EDF3"))
+    pal.setColor(QPalette.ColorRole.BrightText, QColor("#FFFFFF"))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor("#1F6FEB"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    app.setPalette(pal)
 
 
 def setup_logging(log_dir: Path) -> None:
@@ -34,35 +55,6 @@ def setup_logging(log_dir: Path) -> None:
     root.setLevel(logging.INFO)
     root.handlers.clear()
     root.addHandler(handler)
-
-
-def apply_windows_dark_theme(app: QApplication) -> None:
-    """Force Fusion + a full dark palette so native Windows styles never paint white."""
-    from PySide6.QtGui import QColor, QPalette
-
-    app.setStyle("Fusion")
-    pal = QPalette()
-    roles = {
-        QPalette.ColorRole.Window: "#0D1117",
-        QPalette.ColorRole.WindowText: "#E6EDF3",
-        QPalette.ColorRole.Base: "#161B22",
-        QPalette.ColorRole.AlternateBase: "#1C2128",
-        QPalette.ColorRole.ToolTipBase: "#161B22",
-        QPalette.ColorRole.ToolTipText: "#E6EDF3",
-        QPalette.ColorRole.Text: "#E6EDF3",
-        QPalette.ColorRole.Button: "#21262D",
-        QPalette.ColorRole.ButtonText: "#E6EDF3",
-        QPalette.ColorRole.BrightText: "#FFFFFF",
-        QPalette.ColorRole.Link: "#58A6FF",
-        QPalette.ColorRole.Highlight: "#1F6FEB",
-        QPalette.ColorRole.HighlightedText: "#FFFFFF",
-        QPalette.ColorRole.Mid: "#30363D",
-        QPalette.ColorRole.Dark: "#0D1117",
-    }
-    for role, hexcol in roles.items():
-        pal.setColor(role, QColor(hexcol))
-    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#8B949E"))
-    app.setPalette(pal)
 
 
 class BackgroundPoller:
@@ -152,7 +144,7 @@ def main() -> int:
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
-    apply_windows_dark_theme(app)
+    apply_fusion_dark_theme(app)
     app.setQuitOnLastWindowClosed(False)
 
     http = ResilientHttpClient(timeout_sec=float(config["polling"].get("http_timeout_sec", 8)))
@@ -171,12 +163,18 @@ def main() -> int:
 
     poller_ref: Dict[str, Any] = {}
 
+    def on_manual_refresh() -> None:
+        if "poller" in poller_ref:
+            poller_ref["poller"].trigger_now()
+        if "btc_worker" in poller_ref:
+            poller_ref["btc_worker"].trigger_now()
+
     widget = TelemetryWidget(
         config=config,
         config_path=config_path,
         alert_engine=alert_engine,
         on_coins_changed=on_coins_changed,
-        on_manual_refresh=lambda: poller_ref["poller"].trigger_now() if "poller" in poller_ref else None,
+        on_manual_refresh=on_manual_refresh,
     )
 
     alert_engine.on_alert = lambda ev: widget.alert_fired.emit(ev)
@@ -198,13 +196,30 @@ def main() -> int:
     poller = BackgroundPoller(feeds, widget, config)
     poller_ref["poller"] = poller
 
+    btc_fetcher = BtcHistoryFetcher(
+        cache_path=log_dir / "btc_history_cache.json",
+        timeout_sec=float(config["polling"].get("http_timeout_sec", 8)),
+    )
+    btc_worker = BtcHistoryWorker(
+        fetcher=btc_fetcher,
+        on_snapshot=lambda snap: widget.btc_history_ready.emit(snap),
+        refresh_interval_sec=float(config["polling"].get("btc_history_interval_sec", 180)),
+    )
+    poller_ref["btc_worker"] = btc_worker
+
     widget.show()
     poller.start()
     crypto_worker.start()
+    btc_worker.start()
 
     code = app.exec()
     crypto_worker.stop()
     poller.stop()
+    btc_worker.stop()
+    try:
+        http.session.close()
+    except Exception:
+        pass
     return code
 
 
