@@ -1,32 +1,16 @@
 {
-  "version": 2,
+  "version": 1,
   "window": {
     "x": 80,
     "y": 60,
-    "width": 360,
-    "height": 760,
+    "width": 1060,
+    "height": 680,
     "opacity": 0.94,
     "always_on_top": true,
     "compact_strip": false,
     "ghost_mode": false,
     "snap_corner": "top-right",
     "profile": "Full 4-Zone"
-  },
-  "dock": {
-    "mode": "edge",
-    "dockSide": "right",
-    "handleWidth": 8,
-    "handleHeight": 140,
-    "autoHide": true,
-    "autoHideDelayMs": 600,
-    "slideDurationMs": 180,
-    "pinnedOpen": false
-  },
-  "typography": {
-    "fontFamily": "Segoe UI",
-    "fontSize": 11,
-    "fontWeight": 500,
-    "rowPadding": 5
   },
   "ui": {
     "tick_batch_ms": 150,
@@ -36,13 +20,6 @@
   },
   "crypto": {
     "selected_coins": [
-      "BTC",
-      "ETH",
-      "SOL",
-      "XRP",
-      "BNB"
-    ],
-    "watchlistOrder": [
       "BTC",
       "ETH",
       "SOL",
@@ -83,32 +60,22 @@
     "per_coin_thresholds": {
       "BTC": 1.0,
       "ETH": 1.2
-    },
-    "price_targets": {}
+    }
+  },
+  "edge_dock": {
+    "enabled": false,
+    "side": "right",
+    "auto_hide_delay_ms": 650,
+    "handle_width": 10,
+    "handle_height": 140,
+    "slide_duration_ms": 160
   },
   "polling": {
     "fx_interval_sec": 30,
     "fed_interval_sec": 300,
     "bonds_interval_sec": 120,
     "funding_interval_sec": 60,
+    "btc_history_interval_sec": 180,
     "http_timeout_sec": 8
-  },
-  "panel_sizes": {
-    "currencies": {
-      "width": 0,
-      "height": 0
-    },
-    "fed": {
-      "width": 0,
-      "height": 0
-    },
-    "bonds": {
-      "width": 0,
-      "height": 0
-    },
-    "crypto": {
-      "width": 0,
-      "height": 0
-    }
   }
 }
